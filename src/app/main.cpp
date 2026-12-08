@@ -1,0 +1,86 @@
+#include "app/imgui_layer.h"
+#include "app/vk_context.h"
+#include "core/log.h"
+
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+#include <imgui.h>
+
+#include <csignal>
+#include <cstdio>
+#include <string_view>
+
+namespace {
+
+// Set by SIGINT/SIGTERM so Ctrl+C in a terminal shuts down through the normal path.
+volatile std::sig_atomic_t g_quit = 0;
+
+void print_gpu(const chaos::GpuInfo& gpu) {
+  std::printf("device: %s\ndriver: %s\napi: %u.%u.%u\n", gpu.device_name.c_str(), gpu.driver_name.c_str(),
+              VK_API_VERSION_MAJOR(gpu.api_version), VK_API_VERSION_MINOR(gpu.api_version),
+              VK_API_VERSION_PATCH(gpu.api_version));
+}
+
+int fail(const chaos::Error& e) {
+  std::fprintf(stderr, "error: %s: %s\n", std::string(chaos::to_string(e.code)).c_str(), e.message.c_str());
+  return 1;
+}
+
+int run_probe() {
+  auto vk = chaos::VkContext::create(nullptr);
+  if (!vk) return fail(vk.error());
+  print_gpu((*vk)->info());
+  return 0;
+}
+
+void draw_ui(const chaos::GpuInfo& gpu) {
+  ImGui::DockSpaceOverViewport();
+  ImGui::Begin("GPU");
+  ImGui::Text("Device: %s", gpu.device_name.c_str());
+  ImGui::Text("Driver: %s", gpu.driver_name.c_str());
+  ImGui::Text("Vulkan: %u.%u.%u", VK_API_VERSION_MAJOR(gpu.api_version), VK_API_VERSION_MINOR(gpu.api_version),
+              VK_API_VERSION_PATCH(gpu.api_version));
+  ImGui::End();
+}
+
+int run_window(GLFWwindow* window) {
+  auto vk = chaos::VkContext::create(window);
+  if (!vk) return fail(vk.error());
+  auto ui = chaos::ImGuiLayer::create(window, **vk);
+  if (!ui) return fail(ui.error());
+  const chaos::GpuInfo gpu = (*vk)->info();
+  chaos::log(chaos::LogLevel::info, "GPU: " + gpu.device_name + " / " + gpu.driver_name);
+
+  while (!glfwWindowShouldClose(window) && !g_quit) {
+    glfwPollEvents();
+    if (glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
+      glfwWaitEventsTimeout(0.1);  // minimized: sleep, but still notice g_quit
+      continue;
+    }
+    (*ui)->begin_frame();
+    draw_ui(gpu);
+    (*ui)->end_frame();  // always closes the ImGui frame, also when draw_frame skips it
+    auto drawn = (*vk)->draw_frame([&](VkCommandBuffer cmd) { (*ui)->record(cmd); });
+    if (!drawn) return fail(drawn.error());
+  }
+  return 0;  // ui is destroyed before vk: reverse declaration order
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc > 1 && std::string_view(argv[1]) == "--probe") return run_probe();
+
+  std::signal(SIGINT, [](int) { g_quit = 1; });
+  std::signal(SIGTERM, [](int) { g_quit = 1; });
+  glfwSetErrorCallback([](int code, const char* msg) {
+    chaos::log(chaos::LogLevel::error, "glfw " + std::to_string(code) + ": " + msg);
+  });
+  if (!glfwInit()) return fail(chaos::make_error(chaos::Errc::vulkan, "glfwInit failed"));
+  glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+  GLFWwindow* window = glfwCreateWindow(1280, 800, "Chaos Engine", nullptr, nullptr);
+  int code = window ? run_window(window) : fail(chaos::make_error(chaos::Errc::vulkan, "cannot create window"));
+  if (window) glfwDestroyWindow(window);
+  glfwTerminate();
+  return code;
+}

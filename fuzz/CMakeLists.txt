@@ -1,0 +1,3 @@
+add_executable(fuzz_container fuzz_container.cpp)
+target_link_libraries(fuzz_container PRIVATE chaos_codec)
+target_link_options(fuzz_container PRIVATE -fsanitize=fuzzer)

@@ -1,0 +1,838 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chaos Engine blueprint</title>
+<meta name="claude:search" content="A long technical blueprint for Chaos Engine, a standalone C++ and Vulkan tool that turns reference video or still images into tiny .chaos animation files for a Unity humanoid. It explains each stage with diagrams: pose tracking, 3D reconstruction, cleanup and IK, optional FBX rig mapping with a similarity solver, compression and file layout, the C++ stack, the in-app planning agent and a proposed build order. Dark motion-capture style page with skeleton drawings, flow diagrams and charts.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical reference an engineer reads before building, dense and calm
+   IDEA a motion-capture stage monitor: dark plate, glowing joint markers, skeleton overlays
+   PICTURE the five-pose landing-toss-catch-point sequence as tracked skeletons feeding the pipeline
+   COLOUR dark ash ground, soft white ink, light green for joints and the point that matters, muted teal for structure
+   TYPE Inter Tight light at large sizes + Inter for text
+   LAYOUT title across the top, figures row, picture full width; sections each pair text with a drawing; phone stacks */
+:root{color-scheme:dark;--bg:#2a2d2e;--card:#313536;--card2:#383d3e;--ink:#dfe4de;--mute:#9ea6a0;--line:#474e4f;--rose:#9fcf9a;--dusk:#7fa3ad;--ok:#a5d39f;--no:#d49a8c}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1180px;margin:0 auto}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;letter-spacing:-.02em;line-height:1.08;text-wrap:balance;margin:0}
+h1{font-weight:300;font-size:clamp(36px,6vw,64px)}
+h2{font-weight:500;font-size:clamp(26px,3.4vw,38px);margin-bottom:14px}
+h3{font-weight:700;font-size:19px;margin:22px 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.lede{font-size:18px;color:var(--ink);max-width:62ch;margin-top:16px}
+.mute{color:var(--mute)}
+.small{font-size:13px;color:var(--mute)}
+a{color:var(--rose)}
+code{font:14px/1.4 ui-monospace,Menlo,monospace;background:var(--card2);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:18px 28px;margin:28px 0 8px}
+.fg b{display:block;font:300 clamp(30px,4vw,44px)/1 "Inter Tight",sans-serif;color:var(--rose);white-space:nowrap}
+.fg span{font-size:14px;color:var(--mute)}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);border-block:1px solid var(--line);background:var(--bg)}
+nav.scroll a{flex:none;color:var(--ink);text-decoration:none;font-size:14px;padding:8px 12px;border-radius:20px;background:var(--card)}
+nav.scroll a:hover,nav.scroll a:focus-visible{background:var(--card2);outline:2px solid var(--dusk)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+section{border-top:1px solid var(--line)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:28px 44px;align-items:start}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}}
+figure{margin:0}
+figcaption{font-size:14px;color:var(--mute);margin-top:8px;max-width:70ch}
+.dg{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.dg .scroll{overflow-x:auto}
+svg{display:block;width:100%;height:auto;color:var(--ink)}
+svg text{font:13px Inter,sans-serif;fill:currentColor}
+svg .t2{font-size:11.5px;fill:var(--mute)}
+svg .tb{font-weight:600}
+.ln{stroke:currentColor;fill:none;stroke-width:1.4}
+.lm{stroke:var(--mute);fill:none;stroke-width:1.2}
+.lr{stroke:var(--rose);fill:none;stroke-width:2}
+.ld{stroke:var(--dusk);fill:none;stroke-width:2}
+.dash{stroke-dasharray:5 4}
+.bx{fill:var(--card2);stroke:var(--line);stroke-width:1.2}
+.bxr{fill:color-mix(in srgb,var(--rose) 16%,var(--card2));stroke:var(--rose);stroke-width:1.4}
+.bxd{fill:color-mix(in srgb,var(--dusk) 22%,var(--card2));stroke:var(--dusk);stroke-width:1.2}
+.fr{fill:var(--rose)}.fd{fill:var(--dusk)}.fm{fill:var(--mute)}
+.zn{fill:color-mix(in srgb,var(--dusk) 9%,transparent);stroke:var(--line);stroke-dasharray:4 4}
+.znr{fill:color-mix(in srgb,var(--rose) 8%,transparent);stroke:var(--rose);stroke-dasharray:4 4}
+.wide{min-width:720px}
+.mid{min-width:520px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:left;font-weight:600;color:var(--mute);font-size:13px;border-bottom:1px solid var(--line);padding:8px 10px}
+td{border-bottom:1px solid var(--line);padding:9px 10px;vertical-align:top}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;font-size:12.5px;padding:2px 8px;border-radius:10px;white-space:nowrap}
+.yes{background:color-mix(in srgb,var(--ok) 20%,transparent);color:var(--ok)}
+.nope{background:color-mix(in srgb,var(--no) 20%,transparent);color:var(--no)}
+.maybe{background:color-mix(in srgb,var(--dusk) 30%,transparent);color:var(--ink)}
+.bars{display:grid;gap:8px;margin:8px 0}
+.bar{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 5.5em;gap:12px;align-items:center;font-size:14px}
+.bar i{display:block;height:18px;border-radius:3px;background:var(--dusk)}
+.bar.hi i{background:var(--rose)}
+.bar b{font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:520px){.bar{grid-template-columns:minmax(0,8em) minmax(0,1fr) 4.5em;font-size:13px}}
+.units{display:grid;grid-template-columns:repeat(20,1fr);gap:3px;max-width:420px;margin:10px 0}
+.units i{aspect-ratio:1;border-radius:2px;background:var(--line)}
+.units i.a{background:var(--rose)}.units i.m{background:repeating-linear-gradient(45deg,var(--rose) 0 2px,transparent 2px 4px)}
+.bits{display:flex;font:13px ui-monospace,Menlo,monospace;margin:10px 0;max-width:520px}
+.bits div{padding:10px 6px;text-align:center;border:1px solid var(--line);background:var(--card2)}
+.bits div.k{background:color-mix(in srgb,var(--rose) 25%,var(--card2))}
+.steps{counter-reset:s;display:grid;gap:22px}
+.step{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px 36px;align-items:start;padding-bottom:22px;border-bottom:1px solid var(--line)}
+@media(max-width:820px){.step{grid-template-columns:minmax(0,1fr)}}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip{font-size:13px;padding:5px 10px;border-radius:14px;background:var(--card2);border:1px solid var(--line);white-space:nowrap}
+.chip.first{border-color:var(--rose);color:var(--rose)}
+.arr{color:var(--mute)}
+.fig{position:relative;min-height:280px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
+.pick{border-left:3px solid var(--rose);padding-left:14px}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute);font-size:12px}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+@keyframes pulse{0%,100%{opacity:.35}50%{opacity:1}}
+.pulse{animation:pulse 2.4s ease-in-out infinite}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap">
+<h1>Chaos Engine blueprint</h1>
+<p class="lede">Turn a reference clip or a handful of photos into a humanoid animation of about 3 KB per second. One small trained model finds 2D joints; everything after it is geometry and signal processing you own, and an optional in-app agent only plans and drives engine commands.</p>
+<div class="figs">
+<div class="fg"><b>~3 KB/s</b><span>.chaos target, 50 bones at 30 fps (raw float: ~60 KB/s)</span></div>
+<div class="fg"><b>0.67 µs</b><span>ACL-class decode of a 44-bone pose on an iPad Pro</span></div>
+<div class="fg"><b>1</b><span>learned model in the core path: RTMPose / RTMW for 2D joints</span></div>
+<div class="fg"><b>0</b><span>AI calls needed to rebuild a .chaos file from its command log</span></div>
+</div>
+<figure class="dg" style="margin-top:18px">
+<div class="scroll"><svg id="hero" class="wide" viewBox="0 0 1100 330" role="img" aria-label="Five tracked skeleton poses, landing, standing, tossing the bat, catching it and pointing, feeding a pipeline that ends in a small .chaos file."></svg></div>
+<figcaption>The entry sequence from the reference sheet, drawn as the engine sees it: joints (green dots) on a solved skeleton. Each pose becomes a key pose; springs fill the motion between them; the result is packed into chunks of a .chaos file.</figcaption>
+</figure>
+</div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+<a href="#overview">Pipeline</a><a href="#today">Why</a><a href="#capture">Capture</a><a href="#licensing">Licensing</a><a href="#keypoints">2D joints</a><a href="#depth">3D</a><a href="#cleanup">Cleanup and IK</a><a href="#rig">Rig and similarity</a><a href="#codec">Codec</a><a href="#format">File format</a><a href="#stack">C++ stack</a><a href="#robust">Robustness</a><a href="#director">Director agent</a><a href="#keyposes">Key poses</a><a href="#build">Build order</a><a href="#risks">Risks</a>
+</nav>
+
+<section id="overview" class="band"><div class="wrap">
+<h2>The pipeline has one learned stage, one optional agent, and everything else is code you own</h2>
+<p>Inputs enter on the left; an FBX rig is optional. Only the 2D keypoint network is trained. Chaos contains no Unity code: the .chaos spec is the only contract with the separate Unity plugin, which will import files into ScriptableObjects and play them with its own pure-math runtime. The Director agent sits outside the data path: it reads project state and issues the same commands the UI issues, and the command log alone rebuilds the output.</p>
+<figure class="dg">
+<div class="scroll"><svg class="wide" viewBox="0 0 1100 470" role="img" aria-label="Pipeline diagram showing the learned zone, the algorithmic zone and the agent zone.">
+<defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<rect class="znr" x="160" y="20" width="150" height="250" rx="10"/>
+<text x="172" y="42" class="t2">learned (offline)</text>
+<rect class="zn" x="320" y="20" width="620" height="250" rx="10"/>
+<text x="332" y="42" class="t2">algorithmic, deterministic</text>
+<rect class="bx" x="10" y="70" width="130" height="56" rx="8"/><text x="24" y="94" class="tb">Web clip</text><text x="24" y="113" class="t2">static camera v1</text>
+<rect class="bx" x="10" y="150" width="130" height="56" rx="8"/><text x="24" y="174" class="tb">Still images</text><text x="24" y="193" class="t2">key poses</text>
+<rect class="bxd" x="10" y="226" width="130" height="56" rx="8"/><text x="24" y="250" class="tb">FBX rig</text><text x="24" y="269" class="t2">optional, ufbx</text>
+<path class="ld" d="M140 254H710V212" marker-end="url(#m1)"/><text x="330" y="248" class="t2">bone map + similarity solve on your rig</text>
+<rect class="bx" x="175" y="60" width="120" height="56" rx="8"/><text x="187" y="84" class="tb">Decode</text><text x="187" y="103" class="t2">FFmpeg, pts</text>
+<rect class="bxr" x="175" y="140" width="120" height="70" rx="8"/><text x="187" y="164" class="tb">2D joints</text><text x="187" y="183" class="t2">RTMPose/RTMW</text><text x="187" y="199" class="t2">ONNX + CoreML</text>
+<rect class="bx" x="335" y="60" width="130" height="56" rx="8"/><text x="347" y="84" class="tb">Filter + fill</text><text x="347" y="103" class="t2">1€, Butterworth</text>
+<rect class="bx" x="335" y="140" width="130" height="70" rx="8"/><text x="347" y="164" class="tb">3D</text><text x="347" y="183" class="t2">Taylor lift or</text><text x="347" y="199" class="t2">triangulation</text>
+<rect class="bx" x="485" y="60" width="140" height="56" rx="8"/><text x="497" y="84" class="tb">Bone lengths</text><text x="497" y="103" class="t2">median, root-to-tip</text>
+<rect class="bx" x="485" y="140" width="140" height="70" rx="8"/><text x="497" y="164" class="tb">Rotations</text><text x="497" y="183" class="t2">swing-twist,</text><text x="497" y="199" class="t2">limb-plane twist</text>
+<rect class="bx" x="645" y="60" width="130" height="56" rx="8"/><text x="657" y="84" class="tb">Contacts</text><text x="657" y="103" class="t2">speed + height</text>
+<rect class="bx" x="645" y="140" width="130" height="70" rx="8"/><text x="657" y="164" class="tb">Capture</text><text x="657" y="183" class="t2">skeleton,</text><text x="657" y="199" class="t2">T-pose calibrated</text>
+<rect class="bxd" x="795" y="100" width="130" height="70" rx="8"/><text x="807" y="124" class="tb">Encoder</text><text x="807" y="143" class="t2">classify, segment,</text><text x="807" y="159" class="t2">variable bit rate</text>
+<rect class="bxr" x="960" y="100" width="120" height="70" rx="8"/><text x="972" y="126" class="tb">clip.chaos</text><text x="972" y="146" class="t2">~3 KB/s</text>
+<rect class="bx" x="960" y="200" width="120" height="70" rx="8"/><text x="972" y="224" class="tb">Unity plugin</text><text x="972" y="243" class="t2">retarget + IK</text><text x="972" y="259" class="t2">next phase</text>
+<g class="ln" marker-end="url(#m1)">
+<path d="M140 98H173"/><path d="M140 178H173"/><path d="M235 116V138"/><path d="M295 175H333"/><path d="M400 140V118"/><path d="M465 88H483"/><path d="M555 116V138"/><path d="M625 175H643"/><path d="M710 140V118"/><path d="M775 88H785V120H793"/><path d="M775 175H785V150H793"/><path d="M925 135H958"/><path d="M1020 170V198"/>
+</g>
+<text x="300" y="168" class="t2">x,y,conf</text>
+<rect class="znr" x="160" y="300" width="780" height="150" rx="10"/>
+<text x="172" y="322" class="t2">agent zone: plans and calls commands, never writes animation data</text>
+<rect class="bx" x="180" y="340" width="150" height="80" rx="8"/><text x="192" y="364" class="tb">Director panel</text><text x="192" y="383" class="t2">your feedback in</text><text x="192" y="399" class="t2">plain words</text>
+<rect class="bxr" x="370" y="340" width="190" height="80" rx="8"/><text x="382" y="364" class="tb">Expand, plan, verify</text><text x="382" y="383" class="t2">Claude API over HTTPS</text><text x="382" y="399" class="t2">task graph as JSON</text>
+<rect class="bxd" x="600" y="340" width="170" height="80" rx="8"/><text x="612" y="364" class="tb">Command system</text><text x="612" y="383" class="t2">undoable, logged,</text><text x="612" y="399" class="t2">same as the UI</text>
+<rect class="bx" x="800" y="340" width="120" height="80" rx="8"/><text x="812" y="364" class="tb">Command log</text><text x="812" y="383" class="t2">saved with</text><text x="812" y="399" class="t2">the project</text>
+<g class="ln" marker-end="url(#m1)"><path d="M330 380H368"/><path d="M560 380H598"/><path d="M770 380H798"/></g>
+<path class="lr dash" d="M685 340V275" marker-end="url(#m1)"/><text x="692" y="296" class="t2">drives stages</text>
+<path class="ld dash" d="M920 380H1020V272" marker-end="url(#m1)"/><text x="938" y="400" class="t2">replay = same bytes</text>
+</svg></div>
+<figcaption>Data path on top, control path below. The two dashed links are the only ways the agent zone touches the data: by commands, and by the log that replays without it.</figcaption>
+</figure>
+</div></section>
+
+<section id="today" class="band"><div class="wrap two">
+<div>
+<h2>What it replaces in a Unity project today</h2>
+<p>The Hitwicket character setup that started this: 212 Humanoid FBX clips under one rig folder (about 287 MB of source FBX), 93-transform skeletons written back every frame, 12 Animator controllers, and CPU skinning switched on in player settings.</p>
+<p>Estimated runtime cost in a match scene: 5 to 15 MB of clip data and roughly 0.5 to 1.2 ms of Animator evaluation for about 15 characters. These are estimates; profile on a device before quoting them.</p>
+<p>Chaos attacks the clip side: kilobytes per clip, no animator needed to author, and contact channels so runtime IK fixes feet on any proportions. Skinning cost is a separate fix (GPU skinning, batched), independent of this engine.</p>
+</div>
+<div class="dg">
+<p class="small" style="margin-bottom:10px">Same 10-second, 50-bone clip at 30 fps (sizes from the research, computed)</p>
+<div class="bars" id="sizes"></div>
+<p class="small">Raw float TRS ~60 KB/s; BVH text ~37-47; float quaternions ~24; glTF 16-bit ~12-13 before meshopt; ACL-class ~2-3 KB/s.</p>
+</div>
+</div></section>
+
+<section id="capture" class="band"><div class="wrap">
+<h2>Classical markerless tracking loses the body within a second, so one 2D network stays</h2>
+<div class="two">
+<div>
+<p>The best pre-deep-learning tracker fits a jointed body model to silhouettes and edges with an annealed particle filter. With three calibrated cameras it held about 41 mm joint error on walking. With one or two cameras it lost track after roughly one second; the HumanEva benchmark needed four views for stable tracking.</p>
+<p>A single view is ambiguous: left and right limbs swap, depth flips, arms in front of the torso vanish into the silhouette. Annealing escapes bad local fits but cannot invent information the image does not hold. Web clips are the worst case: one camera, unknown lens, clutter, loose clothes.</p>
+<p>So the line falls here: detecting joints in an unconstrained image needs learning; every step after detection is well-understood math.</p>
+</div>
+<figure class="dg">
+<svg viewBox="0 0 520 300" role="img" aria-label="One camera sees a limb with two possible depths; three cameras pin it down.">
+<defs><marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<text x="20" y="24" class="tb">One view</text>
+<rect class="bx" x="20" y="120" width="36" height="26" rx="4"/><path class="lm" d="M56 133L210 80M56 133L210 186"/>
+<circle class="fd" cx="200" cy="133" r="7"/><line class="ld" x1="200" y1="133" x2="230" y2="95"/><line class="lr dash" x1="200" y1="133" x2="230" y2="171"/>
+<circle class="fr" cx="230" cy="95" r="5"/><circle class="fr" cx="230" cy="171" r="5" opacity=".55"/>
+<text x="238" y="98" class="t2">toward?</text><text x="238" y="175" class="t2">away?</text>
+<text x="20" y="226" class="t2">same image, two bodies</text>
+<text x="300" y="24" class="tb">Three views</text>
+<rect class="bx" x="300" y="60" width="30" height="22" rx="4"/><rect class="bx" x="300" y="200" width="30" height="22" rx="4"/><rect class="bx" x="460" y="250" width="30" height="22" rx="4"/>
+<path class="lm" d="M330 71L420 140M330 211L420 140M470 250L420 140"/>
+<circle class="fr" cx="420" cy="140" r="6"/>
+<text x="356" y="290" class="t2">rays meet at one point</text>
+<text x="20" y="272" class="t2">APF: ~41 mm with 3 cams; lost in ~1 s with 1-2</text>
+</svg>
+<figcaption>Why single-camera classical tracking fails: the image fixes only the direction to each joint, not its depth.</figcaption>
+</figure>
+</div>
+<h3>Capture paths ranked for Chaos</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Path</th><th>Input</th><th>Learned parts</th><th>Reported quality</th><th>Fit</th></tr></thead>
+<tbody>
+<tr><td>RTMPose/RTMW 2D + Taylor or triangulated 3D + classical cleanup</td><td>Web clips, stills, own video</td><td>One 2D CNN</td><td>2-6° joint error with 4+ cameras (Pose2Sim); single-view depth is the weak spot</td><td><span class="tag yes">Primary</span></td></tr>
+<tr><td>2D + learned temporal lifter (MotionBERT, MotionAGFormer)</td><td>Web clips</td><td>CNN + lifter</td><td>37-39 mm MPJPE on Human3.6M</td><td><span class="tag maybe">Optional, weight risk</span></td></tr>
+<tr><td>SAM 3D Body on MHR rig</td><td>Stills, per frame</td><td>631-840M-param ViT</td><td>54.8 mm MPJPE on 3DPW</td><td><span class="tag maybe">Heavy backend</span></td></tr>
+<tr><td>Phone markers + 3-4 calibrated views</td><td>Own capture</td><td>None</td><td>cm-level expected, unverified</td><td><span class="tag maybe">Later studio mode</span></td></tr>
+<tr><td>User keyframes + KLT tracking + Taylor lift</td><td>Anything</td><td>None</td><td>Depends on user effort</td><td><span class="tag yes">Correction tool</span></td></tr>
+<tr><td>Silhouette particle-filter fitting</td><td>Multi-view studio</td><td>None</td><td>~41 mm with 3 cams, fails ~1 s monocular</td><td><span class="tag nope">Do not build</span></td></tr>
+</tbody></table></div>
+<p class="small">Human3.6M numbers come from a four-camera lab with limited poses; in-the-wild error is much higher, and nobody has benchmarked throws, crouches or jumps. Build an internal evaluation set of game moves early.</p>
+</div></section>
+
+<section id="licensing" class="band"><div class="wrap two">
+<div>
+<h2>Licences rule out most 3D body models before accuracy does</h2>
+<p>Most state-of-the-art 3D recovery outputs SMPL. Its licence allows non-commercial research, education or art only and forbids producing artifacts for commercial purposes, which likely covers animation baked from it. Commercial SMPL licences were sold through Meshcapade; one unconfirmed source says Epic bought it in 2026, so check before budgeting.</p>
+<p>Permissive code does not make weights permissive. Lifters train on Human3.6M (gated by request) and RTMPose weights train on COCO; get legal review before shipping. The hybrid design keeps that exposure to one swappable model behind an ONNX interface.</p>
+<p>Not researched and still open: copyright and likeness of other people's online videos used as source motion.</p>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Component</th><th>Licence</th><th>Commercial game</th></tr></thead>
+<tbody>
+<tr><td>SMPL / SMPL-X body models</td><td>Non-commercial</td><td><span class="tag nope">Blocked</span></td></tr>
+<tr><td>WHAM</td><td>MIT code, outputs SMPL</td><td><span class="tag nope">Blocked via SMPL</span></td></tr>
+<tr><td>GVHMR</td><td>ZJU, non-profit only</td><td><span class="tag nope">Blocked</span></td></tr>
+<tr><td>Sapiens v1</td><td>CC BY-NC 4.0</td><td><span class="tag nope">Blocked</span></td></tr>
+<tr><td>SAM 3D Body + MHR</td><td>Royalty-free; MHR Apache-2.0</td><td><span class="tag yes">Usable</span></td></tr>
+<tr><td>RTMPose / RTMW code</td><td>Apache-2.0</td><td><span class="tag maybe">Weights need review</span></td></tr>
+<tr><td>MotionBERT code</td><td>Apache-2.0</td><td><span class="tag maybe">H36M weights risk</span></td></tr>
+<tr><td>FFmpeg</td><td>LGPL build, dynamic link</td><td><span class="tag yes">Usable</span></td></tr>
+<tr><td>OpenCV, Ceres, Eigen</td><td>Apache, BSD, MPL2</td><td><span class="tag yes">Usable</span></td></tr>
+<tr><td>ACL, VMA, Taskflow, Dear ImGui</td><td>MIT</td><td><span class="tag yes">Usable</span></td></tr>
+</tbody></table></div>
+</div></section>
+
+<section id="keypoints" class="band"><div class="wrap two">
+<figure class="dg">
+<svg id="kp" viewBox="0 0 520 340" role="img" aria-label="Keypoint sets: 17 body points, 26 with heels and toes, 133 with hands and face."></svg>
+<figcaption>Green: the 17 COCO body points. Teal rings: the 9 extra points of the 26-point set, including heel, big toe and small toe on each foot, which contact detection needs. The 133-point set adds 21 per hand and 68 on the face.</figcaption>
+</figure>
+<div>
+<h2>Stage 1: find 2D joints with one small network</h2>
+<p>RTMPose reaches 75.8 COCO AP for the m model at about 90 FPS on a desktop CPU through ONNX Runtime. RTMW-x reaches 70.2 AP on COCO-WholeBody. Each joint comes back as x, y and a confidence score; that confidence weights every later filter.</p>
+<h3>How it runs</h3>
+<ul class="tight">
+<li>Person detector crops the subject, then the pose model runs on a 256x192 or 384x288 crop.</li>
+<li>ONNX Runtime with the CoreML execution provider: MLProgram format, static input shapes, a model cache whose key changes with the model.</li>
+<li>Profile the compute plan once to catch layers falling back to CPU.</li>
+<li>No published M-series speed exists; benchmark on the M4 Pro before choosing size.</li>
+</ul>
+<h3>Why not MediaPipe</h3>
+<p>Lighter, with metric world landmarks, but its current Tasks API lists no C++ target and the legacy solutions lost support in March 2023.</p>
+</div>
+</div></section>
+
+<section id="depth" class="band"><div class="wrap">
+<h2>Stage 2: lift to 3D with known bone lengths, or triangulate across phones</h2>
+<div class="two">
+<figure class="dg">
+<svg viewBox="0 0 520 320" role="img" aria-label="Taylor's method: known bone length and projected length give depth difference up to a sign.">
+<defs><marker id="m3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<line class="lm" x1="70" y1="30" x2="70" y2="290"/><text x="20" y="22" class="t2">image plane</text>
+<circle class="fd" cx="250" cy="200" r="7"/><text x="230" y="226" class="t2">joint A</text>
+<line class="lm dash" x1="250" y1="200" x2="70" y2="200"/><line class="lm dash" x1="330" y1="110" x2="70" y2="110"/>
+<line class="lr" x1="250" y1="200" x2="330" y2="110"/><circle class="fr" cx="330" cy="110" r="6"/><text x="340" y="104" class="t2">B, toward</text>
+<line class="ld dash" x1="250" y1="200" x2="170" y2="110"/><circle class="fd" cx="170" cy="110" r="6"/><text x="120" y="98" class="t2">B, away</text>
+<path class="ln" d="M60 110V200" marker-end="url(#m3)"/><text x="18" y="160" class="t2">l / s</text>
+<text x="292" y="170" class="t2">L</text>
+<text x="270" y="262" class="tb">ΔZ = ± √(L² − (l / s)²)</text>
+<text x="270" y="284" class="t2">L bone length, l projected length,</text>
+<text x="270" y="300" class="t2">s camera scale (one per clip)</text>
+</svg>
+<figcaption>Under scaled orthography each bone's depth change is known up to its sign. A body of n bones has 2ⁿ candidate poses.</figcaption>
+</figure>
+<div>
+<p>Taylor's method takes 2D joints plus relative bone lengths and recovers 3D up to one scale and a toward/away flag per bone. Against OPTOTRAK ground truth it scored 5.27° mean and 3.81° median joint-angle error.</p>
+<h3>Choosing the sign for each bone</h3>
+<ul class="tight">
+<li><b>Continuity:</b> pick the flag that keeps joint velocity smallest from the previous frame.</li>
+<li><b>Joint limits:</b> knees and elbows bend one way; reject candidates that hyperextend.</li>
+<li><b>You:</b> a toggle on keyframes for the rare frame the rules get wrong.</li>
+</ul>
+<h3>With two or more phones</h3>
+<p>Calibrate each phone with a ChArUco board (Zhang's method), sync recordings by cross-correlating audio around a clap, then triangulate every joint with DLT and refine with Ceres. Triangulation gives true scale and removes the sign problem; Pose2Sim reports 2-6° joint error with four cameras.</p>
+<h3>Root motion</h3>
+<p>Moving cameras need SLAM, which is CUDA-heavy Python today. Version 1 supports static-camera clips: root motion comes from hip displacement plus planted-foot pinning, and panning shots are flagged.</p>
+</div>
+</div>
+</div></section>
+
+<section id="cleanup" class="band"><div class="wrap">
+<h2>Stage 3: seven ordered steps turn jittery points into game-ready rotations</h2>
+<p>Order matters as much as the algorithms. Filter positions first, then fix lengths, solve rotations, retarget, and only then detect contacts and lock feet on the target rig, because new proportions bring foot sliding back.</p>
+<div class="chips" style="margin:14px 0 26px">
+<span class="chip">1 Reject + fill</span><span class="arr">→</span><span class="chip">2 Filter</span><span class="arr">→</span><span class="chip">3 Bone lengths</span><span class="arr">→</span><span class="chip">4 Rotations</span><span class="arr">→</span><span class="chip">5 Retarget</span><span class="arr">→</span><span class="chip">6 Contacts</span><span class="arr">→</span><span class="chip first">7 Foot lock IK</span>
+</div>
+<div class="steps">
+
+<div class="step">
+<div>
+<h3>1 · Reject spikes and fill gaps</h3>
+<p>Drop frames with low confidence or a broken bone length, then fill them like occlusions. Short gaps with good frames on both sides get a cubic or quintic spline (Vicon caps spline fill at 100 frames). Longer gaps use rigid-body fill from three neighbours on the same body segment.</p>
+</div>
+<figure class="dg"><svg viewBox="0 0 520 170" role="img" aria-label="A joint track with a gap filled by a spline.">
+<line class="lm" x1="20" y1="150" x2="500" y2="150"/><text x="22" y="166" class="t2">frames</text>
+<polyline class="ld" points="20,110 60,98 100,82 140,76 180,80"/>
+<path class="lr dash" d="M180 80C220 86 250 120 290 118S350 76 370 70"/>
+<polyline class="ld" points="370,70 410,64 450,72 500,88"/>
+<rect x="190" y="30" width="170" height="110" fill="none" class="lm dash"/>
+<text x="216" y="24" class="t2">occluded: spline fill</text>
+<circle class="fr" cx="120" cy="40" r="4"/><text x="128" y="44" class="t2">spike, rejected</text>
+</svg></figure>
+</div>
+
+<div class="step">
+<div>
+<h3>2 · Smooth by confidence</h3>
+<p><b>Preview:</b> the One Euro filter, a low-pass whose cutoff rises with speed. Tune with beta = 0 and mincutoff near 1 Hz until stillness is clean, then raise beta by tens from 0.001 until fast moves stop lagging.</p>
+<p><b>Bake:</b> a second-order zero-lag Butterworth near 6 Hz. Running it forward then backward needs the design cutoff divided by 0.802. Give hands and feet a higher cutoff so impacts survive.</p>
+<p><code>fc = mincutoff + beta · |dx/dt|</code></p>
+</div>
+<figure class="dg"><div class="fig" style="min-height:200px"><svg id="filt" role="img" aria-label="Noisy joint signal and its One Euro filtered version."></svg></div><figcaption>Illustrative signal: raw keypoint (teal) and filtered (green). The filter lags little on the fast rise and removes jitter when still.</figcaption></figure>
+</div>
+
+<div class="step">
+<div>
+<h3>3 · Fix bone lengths</h3>
+<p>Take each bone's median length over the clip and rebuild the chain root to tip, so bones stop stretching frame to frame. Applying rotations to the target rig later enforces lengths again.</p>
+</div>
+<figure class="dg"><svg viewBox="0 0 520 150" role="img" aria-label="Bone length varies per frame; median used.">
+<g class="lm"><line x1="40" y1="110" x2="150" y2="40"/><line x1="40" y1="110" x2="160" y2="50"/><line x1="40" y1="110" x2="140" y2="34"/></g>
+<circle class="fd" cx="40" cy="110" r="6"/><text x="30" y="138" class="t2">noisy lengths 31, 34, 29 cm</text>
+<line class="lr" x1="300" y1="110" x2="410" y2="42"/><circle class="fd" cx="300" cy="110" r="6"/><circle class="fr" cx="410" cy="42" r="5"/>
+<text x="300" y="138" class="t2">median 31 cm, rebuilt</text>
+<path class="ln" d="M190 80H260"/><path d="M260 80l-8-4v8z" fill="currentColor"/>
+</svg></figure>
+</div>
+
+<div class="step">
+<div>
+<h3>4 · Positions to rotations</h3>
+<p>A bone's direction fixes only swing, two degrees of freedom. Twist around the bone axis is invisible from two points; it needs a third: the limb plane (shoulder, elbow, wrist), the hip or shoulder line for the spine, or the rest pose. Swing-twist decomposition keeps the two apart so each gets its own joint limit.</p>
+<p>When a limb straightens the plane collapses: carry the previous frame's normal and smooth twist over time. Whole-body points from RTMW give hand and foot roll.</p>
+</div>
+<figure class="dg"><svg viewBox="0 0 520 220" role="img" aria-label="Shoulder, elbow, wrist triangle defines plane normal for twist.">
+<defs><marker id="m4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<polygon points="90,170 250,70 360,170" fill="color-mix(in srgb,var(--dusk) 18%,transparent)" class="lm"/>
+<line class="ld" x1="90" y1="170" x2="250" y2="70"/><line class="ld" x1="250" y1="70" x2="360" y2="170"/>
+<circle class="fd" cx="90" cy="170" r="7"/><circle class="fd" cx="250" cy="70" r="7"/><circle class="fr" cx="360" cy="170" r="6"/>
+<text x="70" y="196" class="t2">shoulder</text><text x="262" y="66" class="t2">elbow</text><text x="350" y="196" class="t2">wrist</text>
+<path class="lr" d="M230 140V60" marker-end="url(#m4)"/><text x="190" y="52" class="t2">plane normal = twist</text>
+<ellipse cx="170" cy="120" rx="16" ry="34" transform="rotate(-32 170 120)" class="lr dash"/>
+<text x="400" y="100" class="t2">swing: bone direction</text><text x="400" y="118" class="t2">twist: about the bone</text>
+</svg></figure>
+</div>
+
+<div class="step">
+<div>
+<h3>5 · Retarget through one capture skeleton</h3>
+<p>Chaos solves every clip onto one canonical capture skeleton, calibrated on a real T-pose frame. The Unity plugin maps that skeleton to any Humanoid avatar through muscle space (<code>HumanPoseHandler.GetHumanPose</code> / <code>SetHumanPose</code>) and scales hip height by leg length. The most common retarget error is a source rest pose that is not a true T-pose.</p>
+</div>
+<figure class="dg"><svg viewBox="0 0 520 170" role="img" aria-label="Capture skeleton maps to short and tall characters.">
+<g id="tp"><circle cx="0" cy="-58" r="9" class="ln"/><path class="ld" d="M0 -48V0M-34 -40H34M0 0L-10 46M0 0L10 46"/><g class="fr"><circle cx="-34" cy="-40" r="4"/><circle cx="34" cy="-40" r="4"/><circle cx="-10" cy="46" r="4"/><circle cx="10" cy="46" r="4"/></g></g>
+<use href="#tp" transform="translate(90 92)"/>
+<use href="#tp" transform="translate(300 100) scale(.85 .9)"/>
+<use href="#tp" transform="translate(430 86) scale(1.05 1.15)"/>
+<text x="46" y="160" class="t2">capture skeleton</text><text x="250" y="160" class="t2">short avatar</text><text x="390" y="160" class="t2">tall avatar</text>
+<path class="lm dash" d="M150 90H240M150 90L370 80"/>
+</svg></figure>
+</div>
+
+<div class="step">
+<div>
+<h3>6 · Detect foot contacts</h3>
+<p>A foot is planted when both its speed and its height fall below thresholds, on the ankle and the toe. Thresholds are not universal and assume known ground height, so expose them, add hysteresis (separate on and off levels) and a minimum contact length.</p>
+</div>
+<figure class="dg"><div class="fig" style="min-height:210px"><svg id="contact" role="img" aria-label="Foot height and speed over time with thresholds and contact bands."></svg></div><figcaption>Illustrative: contact (green band) only where height and speed are both under their lines.</figcaption></figure>
+</div>
+
+<div class="step">
+<div>
+<h3>7 · Lock feet with two-bone IK</h3>
+<p>Pin each planted foot and solve hip-knee-ankle analytically: O(1) and deterministic. The pole (knee direction) comes from the tracked knee. Blend the IK weight in and out at plant edges. A perceptual study found viewers preferred simple limb lengthening over heavier fixes.</p>
+<p><code>cos θ = (a² + c² − b²) / 2ac</code></p>
+<p class="small">FABRIK suits long chains but wobbles with rotation limits; damped least squares is the robust Jacobian choice near singularities. With every joint tracked, full-body solvers add cost, not quality; keep them for sparse key poses.</p>
+</div>
+<figure class="dg"><svg viewBox="0 0 520 230" role="img" aria-label="Two-bone IK with hip, knee, ankle target and pole vector.">
+<defs><marker id="m5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<line class="lm dash" x1="150" y1="40" x2="220" y2="200"/>
+<line class="ld" x1="150" y1="40" x2="290" y2="110"/><line class="ld" x1="290" y1="110" x2="220" y2="200"/>
+<circle class="fd" cx="150" cy="40" r="7"/><circle class="fd" cx="290" cy="110" r="7"/><circle class="fr" cx="220" cy="200" r="7"/>
+<text x="110" y="36" class="t2">hip</text><text x="300" y="106" class="t2">knee</text><text x="232" y="214" class="t2">locked ankle target</text>
+<text x="226" y="66" class="t2">a</text><text x="262" y="166" class="t2">b</text><text x="168" y="130" class="t2">c</text>
+<circle class="fr pulse" cx="420" cy="110" r="5"/><path class="lr dash" d="M300 110H412" marker-end="url(#m5)"/><text x="400" y="96" class="t2">pole</text>
+<line class="lm" x1="120" y1="210" x2="420" y2="210"/><text x="380" y="226" class="t2">ground</text>
+</svg></figure>
+</div>
+
+</div>
+</div></section>
+
+<section id="rig" class="band"><div class="wrap">
+<h2>Optional FBX rig: solve on your own character and score how close it gets</h2>
+<p>Give Chaos an FBX with a skeleton and it reads the rig with ufbx (MIT; not the closed Autodesk SDK), maps its bones to the canonical skeleton, solves the motion on that rig too, and stores it in an optional RIGS chunk. A reader that ignores RIGS still gets canonical motion that plays on any character. The scoring loop is plain algorithms: no trained model and no agent.</p>
+<div class="two">
+<figure class="dg">
+<div class="scroll"><svg class="mid" viewBox="0 0 520 330" role="img" aria-label="Bone mapping: user rig bone names matched to canonical bones by tree walk, name rules and Hungarian assignment.">
+<text x="20" y="22" class="tb">Your rig</text><text x="330" y="22" class="tb">Canonical (52 bones)</text>
+<g id="bm"></g>
+</svg></div>
+<figcaption>Mapping in four steps: a DFS walk finds the spine and four limb chains by shape; name rules match common rigs (Mixamo, 3ds Max Biped, Unity-style); the Hungarian algorithm settles ties at lowest total cost; you confirm once and it is saved per rig.</figcaption>
+</figure>
+<div>
+<h3>Canonical skeleton and units</h3>
+<ul class="tight">
+<li>22 body bones (hips, 3 spine, neck, head; shoulder, upper arm, forearm, hand, thigh, shin, foot, toes per side) plus 3 joints on each of 10 fingers: 52 bones.</li>
+<li>Unity Humanoid bone names, so mapping is trivial; nothing depends on Unity.</li>
+<li>Every bone stores a local rotation; only the hips also store position. No scale tracks.</li>
+<li>Right-handed, Y up, metres, seconds. Readers convert to their engine.</li>
+<li>Scale comes from the rig; without one, from a subject height you enter (default 1.75 m) and standard body proportions.</li>
+<li>Fingers come from RTMW hand points when visible and confident, otherwise from presets.</li>
+</ul>
+<h3>Same output every run</h3>
+<p>Guaranteed on the same machine and build. 2D detections are cached in the project, so replaying the command log never re-runs the network.</p>
+</div>
+</div>
+<div class="two" style="margin-top:26px">
+<div>
+<h3>The similarity solver loop</h3>
+<p>"Reinforced" here means a closed loop that repeats until the delta stops shrinking: simulate the pose, project it into the camera, compare with what the clip shows, adjust, repeat.</p>
+<ul class="tight">
+<li><b>Simulate:</b> forward kinematics, a DFS from the hips turning joint angles into joint positions.</li>
+<li><b>Project:</b> pinhole camera, focal length from file metadata or an assumed 60° field of view, refined once per clip.</li>
+<li><b>Compare:</b> the measures below, weighted by joint confidence.</li>
+<li><b>Adjust:</b> Levenberg-Marquardt in Ceres, with joint limits and a smoothness term.</li>
+<li><b>Stop:</b> when improvement falls under a threshold or an iteration cap is hit. Fixed caps and order keep it repeatable.</li>
+</ul>
+<p>It works on 30-frame windows overlapping by 10, so memory stays bounded however long the clip.</p>
+</div>
+<figure class="dg">
+<svg viewBox="0 0 520 340" role="img" aria-label="Solver loop: joint angles to forward kinematics to projection to comparison to Levenberg-Marquardt adjustment and back, exiting when the delta is small.">
+<defs><marker id="m9" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<rect class="bxd" x="190" y="20" width="140" height="54" rx="8"/><text x="204" y="44" class="tb">Joint angles</text><text x="204" y="62" class="t2">current guess</text>
+<rect class="bx" x="360" y="120" width="140" height="54" rx="8"/><text x="374" y="144" class="tb">Simulate</text><text x="374" y="162" class="t2">FK via DFS</text>
+<rect class="bx" x="300" y="240" width="150" height="54" rx="8"/><text x="314" y="264" class="tb">Project</text><text x="314" y="282" class="t2">camera to 2D</text>
+<rect class="bxr" x="70" y="240" width="150" height="54" rx="8"/><text x="84" y="264" class="tb">Compare</text><text x="84" y="282" class="t2">score vs clip</text>
+<rect class="bx" x="20" y="120" width="140" height="54" rx="8"/><text x="34" y="144" class="tb">Adjust</text><text x="34" y="162" class="t2">Levenberg-Marquardt</text>
+<g class="ln" marker-end="url(#m9)"><path d="M330 47H430V118"/><path d="M430 174V238"/><path d="M300 267H222"/><path d="M90 240V176"/><path d="M90 120V47H188"/></g>
+<path class="lr dash" d="M145 294V326H470" marker-end="url(#m9)"/><text x="300" y="320" class="t2">delta small: done</text>
+<text x="200" y="190" class="t2">repeat per window</text>
+</svg>
+</figure>
+</div>
+<div class="two" style="margin-top:26px">
+<figure class="dg">
+<div class="scroll"><svg class="mid" viewBox="0 0 520 260" role="img" aria-label="Layered graph of candidate poses per frame; the shortest path picks one candidate per frame."><g id="trel"></g></svg></div>
+<figcaption>Each frame's candidate poses (toward or away for every bone) are one column. Edge cost is the jump in joint speed plus any joint-limit breach. The shortest path (Viterbi, Dijkstra on a layered graph) picks one pose per frame; a beam keeps only the best few per column, so 2ⁿ never explodes.</figcaption>
+</figure>
+<div>
+<h3>Where the named algorithms fit</h3>
+<ul class="tight">
+<li><b>DFS:</b> forward kinematics, finding limb chains, bone mapping.</li>
+<li><b>Dijkstra / Viterbi:</b> choosing the depth sign of every bone across frames.</li>
+<li><b>Hungarian:</b> lowest-cost bone assignment when several fit.</li>
+<li><b>Dynamic time warping:</b> only where timing is not locked to video frames: key-pose sequences against a reference clip, or two takes against each other.</li>
+<li><b>Coordinate descent:</b> auto-tuning filter and solver settings over a fixed grid, keeping the best score.</li>
+</ul>
+<h3>Score timeline</h3>
+<div id="score" style="display:grid;grid-template-columns:repeat(60,1fr);gap:2px;margin:8px 0"></div>
+<p class="small">Illustrative: one cell per frame, green good to coral weak, so frames needing a fix stand out.</p>
+</div>
+</div>
+<h3>Similarity measures</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Measure</th><th>What it checks</th><th>Clip vs capture skeleton</th><th>Clip vs your rig</th></tr></thead>
+<tbody>
+<tr><td>Joint angle</td><td>Quaternion geodesic angle per joint</td><td><span class="tag yes">yes</span></td><td><span class="tag yes">yes</span></td></tr>
+<tr><td>Bone direction</td><td>Cosine between bone vectors</td><td><span class="tag yes">yes</span></td><td><span class="tag yes">yes</span></td></tr>
+<tr><td>Aligned position error</td><td>Joint distance after Procrustes removes scale and offset</td><td><span class="tag yes">yes</span></td><td><span class="tag nope">no</span></td></tr>
+<tr><td>Reprojection error</td><td>Pixels between projected and detected joints</td><td><span class="tag yes">yes</span></td><td><span class="tag nope">no</span></td></tr>
+<tr><td>Foot contact</td><td>Planted frames agree</td><td><span class="tag yes">yes</span></td><td><span class="tag yes">yes</span></td></tr>
+<tr><td>Hand and foot reach</td><td>End positions normalized by limb length</td><td><span class="tag nope">no</span></td><td><span class="tag yes">yes</span></td></tr>
+</tbody></table></div>
+<p class="small">On your rig, absolute positions cannot match when proportions differ, so only size-independent measures count there.</p>
+<p class="pick">Awaiting your call: what wins when proportions force a trade-off. Proposed order: foot contacts first, then hands on a held prop, then joint angles.</p>
+</div></section>
+
+<section id="codec" class="band"><div class="wrap">
+<h2>Stage 4: compress like ACL, measuring error where players see it</h2>
+<div class="two">
+<div>
+<p>The evidence points one way: sample uniformly and quantize at a variable rate; do not reduce keyframes or fit curves. ACL, Unreal's default codec since 5.3, packed 9.8 hours of CMU mocap from 1429 MB to 66.6 MB at 0.01 cm max error (about 21:1), 36.7:1 on Fortnite data, and decodes a pose in under a microsecond with random access as cheap as playback.</p>
+<p>Arikan's Bézier plus clustered PCA gets about 30:1 but decodes 16 to 32 frame blocks at about 1.2 ms a frame: three orders of magnitude slower for a small gain.</p>
+<h3>Most tracks never move</h3>
+<p>Only 7.7 to 18.8% of sub-tracks in real data animate. Bone translations equal the bind pose and scales are 1. Classifying tracks per clip is the biggest single saving.</p>
+<div class="units" id="units" aria-label="Out of 100 sub-tracks, 8 to 19 are animated."></div>
+<p class="small">100 sub-tracks: solid = always animated (8), hatched = animated in some datasets (up to 19), grey = constant or default.</p>
+</div>
+<figure class="dg">
+<div class="scroll"><svg class="mid" viewBox="0 0 520 380" role="img" aria-label="Encoder steps: classify, segment, range reduce, choose bit rate against object-space error.">
+<defs><marker id="m6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<rect class="bx" x="20" y="20" width="220" height="60" rx="8"/><text x="34" y="44" class="tb">1 Classify tracks</text><text x="34" y="64" class="t2">default / constant / animated</text>
+<rect class="bx" x="20" y="105" width="220" height="60" rx="8"/><text x="34" y="129" class="tb">2 Segment</text><text x="34" y="149" class="t2">about 16 samples each</text>
+<rect class="bx" x="20" y="190" width="220" height="60" rx="8"/><text x="34" y="214" class="tb">3 Range-reduce</text><text x="34" y="234" class="t2">per segment min/extent</text>
+<rect class="bxr" x="20" y="275" width="220" height="80" rx="8"/><text x="34" y="299" class="tb">4 Pick bits per track</text><text x="34" y="319" class="t2">0, 3-16 or 23 bits,</text><text x="34" y="335" class="t2">leaves to root, greedy</text>
+<g class="ln" marker-end="url(#m6)"><path d="M130 80V103"/><path d="M130 165V188"/><path d="M130 250V273"/></g>
+<text x="300" y="34" class="tb">Error test: virtual vertices</text>
+<path class="ld" d="M300 80L360 150L400 240L470 262"/>
+<g class="fd"><circle cx="300" cy="80" r="6"/><circle cx="360" cy="150" r="6"/><circle cx="400" cy="240" r="6"/></g>
+<g class="fr"><circle cx="318" cy="104" r="3"/><circle cx="286" cy="96" r="3"/><circle cx="376" cy="178" r="3"/><circle cx="346" cy="170" r="3"/><circle cx="418" cy="252" r="3"/><circle cx="392" cy="258" r="3"/></g>
+<path class="lr dash" d="M300 80L372 146L420 232L494 246"/>
+<text x="430" y="282" class="t2">error grows</text><text x="430" y="298" class="t2">down the chain</text>
+<text x="300" y="330" class="t2">two points 2-10 cm off each bone,</text><text x="300" y="346" class="t2">checked after full forward kinematics,</text><text x="300" y="362" class="t2">threshold 0.01 cm</text>
+<path class="lm" d="M240 315H286"/>
+</svg></div>
+<figcaption>Unity's importer measures error per bone in local space, which cannot bound fingertip or foot error and causes sliding. Measuring in object space at skin-like points fixes that.</figcaption>
+</figure>
+</div>
+<h3>Fixed-rate fallback: smallest-three quaternions</h3>
+<p>Drop the largest of the four components (it is recoverable because the quaternion has length 1), store which one it was in 2 bits, and the other three in the range ±1/√2. At 9 bits each: 29 bits per rotation, with no visible artifacts.</p>
+<div class="bits" aria-label="2-bit index then three 9-bit components"><div class="k" style="flex:2">idx 2b</div><div style="flex:9">a · 9 bits</div><div style="flex:9">b · 9 bits</div><div style="flex:9">c · 9 bits</div></div>
+<p class="small">Effector-only storage (hips, head, hands, feet + runtime IK) looks 4x smaller but loses spine curve, shoulder shrug and elbow swivel, and no benchmark backs it. Store full quantized rotations plus contact channels so runtime IK corrects drift instead of rebuilding the pose.</p>
+<p class="pick">Decision to make: embed ACL itself (MIT, header-only C++11) and ship a native decoder or port its bitstream to C#, or use ACL as the encoder quality reference and ship a simpler, documented .chaos bitstream that a Burst C# decoder reads easily. The report leans to the second.</p>
+</div></section>
+
+<section id="format" class="band"><div class="wrap">
+<h2>The .chaos container: PNG-style chunks, little-endian, ready to memory-map</h2>
+<figure class="dg">
+<div class="scroll"><svg class="wide" viewBox="0 0 1100 300" role="img" aria-label="File layout: signature then chunks SKEL, TRAK, SEGM, CNTC, META, each with length, type, flags, payload and hash.">
+<g font-size="13">
+<rect class="bxr" x="10" y="30" width="120" height="60" rx="6"/><text x="20" y="56" class="tb">Signature</text><text x="20" y="76" class="t2">8 bytes</text>
+<rect class="bx" x="140" y="30" width="130" height="60" rx="6"/><text x="150" y="56" class="tb">SKEL</text><text x="150" y="76" class="t2">52 bones, bind</text>
+<rect class="bx" x="280" y="30" width="130" height="60" rx="6"/><text x="290" y="56" class="tb">TRAK</text><text x="290" y="76" class="t2">track classes</text>
+<rect class="bxd" x="420" y="30" width="160" height="60" rx="6"/><text x="430" y="56" class="tb">SEGM</text><text x="430" y="76" class="t2">packed samples</text>
+<rect class="bx" x="590" y="30" width="120" height="60" rx="6"/><text x="600" y="56" class="tb">CNTC</text><text x="600" y="76" class="t2">contact bits</text>
+<rect class="bx" x="720" y="30" width="110" height="60" rx="6"/><text x="730" y="56" class="tb">EVNT</text><text x="730" y="76" class="t2">prop, VFX, SFX</text>
+<rect class="bx" x="840" y="30" width="110" height="60" rx="6"/><text x="850" y="56" class="tb">META</text><text x="850" y="76" class="t2">timebase, pts</text>
+<rect class="bxr" x="960" y="30" width="130" height="60" rx="6"/><text x="970" y="56" class="tb">RIGS</text><text x="970" y="76" class="t2">your rig, optional</text>
+</g>
+<path class="lm dash" d="M420 90L60 150M580 90L1040 150"/>
+<rect class="bx" x="60" y="150" width="150" height="70" rx="6"/><text x="72" y="178" class="tb">length</text><text x="72" y="198" class="t2">u32, little-endian</text>
+<rect class="bx" x="220" y="150" width="150" height="70" rx="6"/><text x="232" y="178" class="tb">type</text><text x="232" y="198" class="t2">4 chars, case = critical</text>
+<rect class="bx" x="380" y="150" width="130" height="70" rx="6"/><text x="392" y="178" class="tb">flags, pad</text><text x="392" y="198" class="t2">to 16-byte line</text>
+<rect class="bxd" x="520" y="150" width="340" height="70" rx="6"/><text x="532" y="178" class="tb">payload</text><text x="532" y="198" class="t2">16-byte aligned, padded so the decoder reads u64 words</text>
+<rect class="bxr" x="870" y="150" width="170" height="70" rx="6"/><text x="882" y="178" class="tb">xxHash64</text><text x="882" y="198" class="t2">per chunk</text>
+<text x="60" y="260" class="t2">Unknown ancillary chunk: skip it. Unknown critical chunk: fail loudly. Every offset read from a mapped file is checked against file size before use.</text>
+<text x="60" y="282" class="t2">Optional zstd or LZ4 only as a transport wrapper; bit-packed samples leave little byte-level redundancy (unmeasured).</text>
+</svg></div>
+<figcaption>The signature's non-ASCII first byte and CR LF catch text-mode transfer damage. Little-endian and 16-byte alignment let Unity read SEGM straight into a NativeArray with no copy.</figcaption>
+</figure>
+<p style="margin-top:16px">RIGS holds your FBX rig's bones, the bone map to the canonical skeleton, and the same motion solved in that rig's bone space. It is ancillary, so any reader may skip it and fall back to the canonical tracks. Codec v0 (raw floats) is development-only and re-baked from projects; every version from v1 stays readable forever, and the layout allows decoding at import or sampling at play time. Keep the source timebase and each frame's presentation time in META, because phone and web video is often variable frame rate; resample to a uniform rate only at bake. Metadata is 15 to 23% of ACL output, so pack tables tightly. The chunk layout and versioning are fixed on day one; only the SEGM codec evolves.</p>
+</div></section>
+
+<section id="stack" class="band"><div class="wrap">
+<h2>A CPU-first C++ tool, with Vulkan drawing only the viewport</h2>
+<div class="two">
+<figure class="dg">
+<div class="scroll"><svg class="mid" viewBox="0 0 520 360" role="img" aria-label="Threading: decode thread feeds a bounded ring buffer; Taskflow workers run pose and cleanup; Vulkan renders preview.">
+<defs><marker id="m7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<rect class="bx" x="20" y="30" width="140" height="60" rx="8"/><text x="32" y="54" class="tb">Decode thread</text><text x="32" y="74" class="t2">FFmpeg, VideoToolbox</text>
+<g class="lm"><rect x="200" y="40" width="26" height="40"/><rect x="226" y="40" width="26" height="40"/><rect x="252" y="40" width="26" height="40"/><rect x="278" y="40" width="26" height="40"/></g>
+<rect class="fr" x="200" y="40" width="26" height="40" opacity=".5"/><rect class="fr" x="226" y="40" width="26" height="40" opacity=".5"/>
+<text x="200" y="104" class="t2">bounded ring of frames</text>
+<rect class="bxr" x="340" y="30" width="160" height="60" rx="8"/><text x="352" y="54" class="tb">Pose workers</text><text x="352" y="74" class="t2">ONNX Runtime</text>
+<rect class="bx" x="340" y="140" width="160" height="60" rx="8"/><text x="352" y="164" class="tb">Cleanup + 3D</text><text x="352" y="184" class="t2">Eigen, Ceres</text>
+<rect class="bx" x="340" y="250" width="160" height="60" rx="8"/><text x="352" y="274" class="tb">Encoder</text><text x="352" y="294" class="t2">writes temp, renames</text>
+<rect class="bxd" x="20" y="200" width="200" height="110" rx="8"/><text x="32" y="224" class="tb">Main thread</text><text x="32" y="244" class="t2">Dear ImGui + GLFW</text><text x="32" y="262" class="t2">Vulkan 1.3 viewport</text><text x="32" y="280" class="t2">volk, VMA, vk-bootstrap</text>
+<g class="ln" marker-end="url(#m7)"><path d="M160 60H198"/><path d="M304 60H338"/><path d="M420 90V138"/><path d="M420 200V248"/><path d="M340 170H222"/></g>
+<text x="244" y="160" class="t2">skeleton</text><text x="244" y="176" class="t2">preview</text>
+<text x="20" y="342" class="t2">Taskflow pipeline: stages run in parallel on different frames.</text>
+</svg></div>
+<figcaption>Per-pixel 1080p work is memory-bound and cheap on M4 Pro NEON; the network runs on small crops. Move work to GPU compute only after profiling says so.</figcaption>
+</figure>
+<div>
+<h3>Vulkan on a Mac, late 2026</h3>
+<p>In November 2026 Khronos declared LunarG's Mesa-based KosmicKrisp driver Vulkan 1.4 conformant on Apple silicon and began deprecating the Portability Initiative; MoltenVK keeps working. KosmicKrisp needs macOS 26 or later.</p>
+<ul class="tight">
+<li>Bundle a tested loader and both drivers inside the app, manifests in <code>Resources/vulkan/icd.d</code>, and pick at runtime.</li>
+<li>Always set <code>VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR</code>, or MoltenVK devices stay hidden.</li>
+<li>Target plain Vulkan 1.3: dynamic rendering and synchronization2; no geometry shaders, point polygon mode or wide lines. The same renderer then runs on Windows and Linux.</li>
+</ul>
+<h3>Toolchain notes</h3>
+<ul class="tight">
+<li><code>std::expected</code> works with Apple clang (Xcode 15+).</li>
+<li>Apple clang ships no libFuzzer or clang-tidy: use Homebrew LLVM for those.</li>
+<li>Dear ImGui's Vulkan backend changed its texture descriptor API in 1.92.8.</li>
+</ul>
+</div>
+</div>
+<div class="scroll" style="margin-top:18px"><table class="stack">
+<thead><tr><th>Layer</th><th>Choice</th><th>Licence and notes</th></tr></thead>
+<tbody>
+<tr><td>Decode</td><td>FFmpeg 8.x, VideoToolbox hwaccel, frame time = pts × time_base</td><td>LGPL only: no --enable-gpl, no nonfree, no libx264; link dynamically, ship source</td></tr>
+<tr><td>2D inference</td><td>ONNX Runtime + CoreML EP</td><td>MIT; append the EP explicitly, the old flag API is deprecated since 1.20</td></tr>
+<tr><td>Classical vision</td><td>OpenCV 5: core, imgproc, video, objdetect, calib; no dnn</td><td>Apache 2.0; calib3d split into 3d, calib, stereo</td></tr>
+<tr><td>Math and solving</td><td>Eigen, Ceres with Eigen sparse</td><td>MPL2 (EIGEN_MPL2_ONLY), BSD; leave SuiteSparse off</td></tr>
+<tr><td>Compression</td><td>ACL as reference or embedded</td><td>MIT, header-only</td></tr>
+<tr><td>Threading</td><td>Taskflow</td><td>MIT, header-only C++17</td></tr>
+<tr><td>GPU</td><td>Vulkan 1.3, volk, VMA 3.3, vk-bootstrap</td><td>VMA MIT; MoltenVK + KosmicKrisp bundled</td></tr>
+<tr><td>UI</td><td>Dear ImGui docking, GLFW, ImGuizmo, ImPlot</td><td>MIT</td></tr>
+<tr><td>Agent link</td><td>libcurl to the Claude Messages API</td><td>No official C++ SDK; manual tool loop</td></tr>
+<tr><td>Build and test</td><td>CMake presets, vcpkg manifest, GoogleTest or Catch2, libFuzzer</td><td>Golden files for the writer, fuzzing for the reader</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section id="robust" class="band"><div class="wrap two">
+<div>
+<h2>Every failure has one defined outcome</h2>
+<p>Errors cross every I/O, decode, parse and inference boundary as <code>std::expected&lt;T, Error&gt;</code>; nothing throws through the pipeline. Each stage either returns data or a typed error the UI can show and the log records.</p>
+</div>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Failure</th><th>What happens</th></tr></thead>
+<tbody>
+<tr><td>Corrupt video packet</td><td>Logged as a gap; gap-fill handles it; the clip keeps going</td></tr>
+<tr><td>Unsupported codec or file</td><td>Clear error before any work starts</td></tr>
+<tr><td>Low-confidence joint</td><td>Masked, filled, flagged on the timeline for review</td></tr>
+<tr><td>No person or two people</td><td>Stops and asks you to pick the subject</td></tr>
+<tr><td>Panning camera</td><td>Flagged unsupported in v1, not silently wrong</td></tr>
+<tr><td>Model or GPU driver missing</td><td>CPU fallback with a warning</td></tr>
+<tr><td>Crash during save</td><td>Write to a temp file, then atomic rename: the old file survives</td></tr>
+<tr><td>FBX with no skeleton or bad scale</td><td>Clear error naming the problem</td></tr>
+<tr><td>Bone map ambiguous</td><td>Asks you to confirm the mapping</td></tr>
+<tr><td>Solver does not converge</td><td>Keeps the best result so far; frames marked red</td></tr>
+<tr><td>Bad .chaos file</td><td>Hash mismatch or out-of-range offset rejected before use</td></tr>
+<tr><td>Agent offline or refuses</td><td>Engine fully usable; the plan simply is not run</td></tr>
+<tr><td>Agent task fails mid-plan</td><td>Whole plan rolls back as one undo step</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section id="director" class="band"><div class="wrap">
+<h2>The Director: a short prompt becomes a checked plan of engine commands</h2>
+<p>You type "landing feels weak". The agent expands that into a measurable spec, splits it into tasks with declared footprints, shows the plan, runs independent tasks in parallel as one transaction, renders preview frames to check the result against the spec, and reports. It can only call engine commands; it never writes joint data or .chaos bytes.</p>
+<figure class="dg">
+<div class="scroll"><svg class="wide" viewBox="0 0 1100 360" role="img" aria-label="Director flow: prompt, expand, plan task graph, approve, execute in parallel lanes, verify, report; rollback on failure.">
+<defs><marker id="m8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<rect class="bx" x="10" y="40" width="140" height="80" rx="8"/><text x="22" y="64" class="tb">Prompt</text><text x="22" y="84" class="t2">"landing feels</text><text x="22" y="100" class="t2">weak"</text>
+<rect class="bxr" x="180" y="30" width="190" height="100" rx="8"/><text x="192" y="54" class="tb">Expand to spec</text><text x="192" y="74" class="t2">now: hips drop 18 cm</text><text x="192" y="90" class="t2">target: 35 cm, 10% overshoot</text><text x="192" y="106" class="t2">keep: toss and catch timing</text>
+<rect class="bx" x="400" y="20" width="300" height="200" rx="8"/><text x="412" y="44" class="tb">Plan: task graph (JSON)</text>
+<rect class="bxd" x="420" y="60" width="120" height="44" rx="6"/><text x="430" y="80" class="tb">t1 hips</text><text x="430" y="96" class="t2">hips, f 0-30</text>
+<rect class="bxd" x="420" y="120" width="120" height="44" rx="6"/><text x="430" y="140" class="tb">t2 left hand</text><text x="430" y="156" class="t2">L arm, f 12-30</text>
+<rect class="bxd" x="570" y="90" width="110" height="44" rx="6"/><text x="580" y="110" class="tb">t3 springs</text><text x="580" y="126" class="t2">after t1, t2</text>
+<g class="ln" marker-end="url(#m8)"><path d="M540 82H555V100H568"/><path d="M540 142H555V124H568"/></g>
+<text x="420" y="190" class="t2">t1 and t2 touch different joints:</text><text x="420" y="206" class="t2">engine runs them in parallel</text>
+<rect class="bx" x="730" y="40" width="120" height="80" rx="8"/><text x="742" y="64" class="tb">Approve</text><text x="742" y="84" class="t2">or edit,</text><text x="742" y="100" class="t2">or auto-run</text>
+<rect class="bxd" x="880" y="30" width="200" height="100" rx="8"/><text x="892" y="54" class="tb">Execute</text><text x="892" y="74" class="t2">one transaction</text><text x="892" y="90" class="t2">Taskflow lanes</text><text x="892" y="106" class="t2">logged commands</text>
+<rect class="bxr" x="880" y="200" width="200" height="90" rx="8"/><text x="892" y="224" class="tb">Verify</text><text x="892" y="244" class="t2">render preview frames,</text><text x="892" y="260" class="t2">compare to spec</text>
+<rect class="bx" x="600" y="250" width="230" height="80" rx="8"/><text x="612" y="274" class="tb">Report or follow-up plan</text><text x="612" y="294" class="t2">what changed, what missed;</text><text x="612" y="310" class="t2">no silent retries</text>
+<g class="ln" marker-end="url(#m8)"><path d="M150 80H178"/><path d="M370 80H398"/><path d="M700 80H728"/><path d="M850 80H878"/><path d="M980 130V198"/><path d="M880 270H832"/></g>
+<path class="lr dash" d="M1080 80H1095V330H210V140" marker-end="url(#m8)"/><text x="230" y="320" class="t2">any task fails: roll back the whole plan</text>
+</svg></div>
+<figcaption>Parallel versus sequential is decided by the engine from each task's declared footprint (joints and frame range), not by trusting the agent.</figcaption>
+</figure>
+<div class="two" style="margin-top:20px">
+<div>
+<h3>How it is wired</h3>
+<ul class="tight">
+<li>Model: Claude Opus 5.5 (<code>claude-opus-5-5</code>), adaptive thinking, plan returned as validated JSON through structured outputs.</li>
+<li>No official C++ SDK, so the app calls the Messages API over HTTPS with libcurl and runs its own tool loop: send state and prompt, run the tool calls locally, return results, repeat.</li>
+<li>Tools are engine commands: <code>set_keypose_timing</code>, <code>set_spring</code>, <code>retrack_range</code>, <code>pin_joint</code>, <code>trim</code>, <code>render_preview</code>, <code>export</code>.</li>
+<li>A task that needs judgment ("fix the left hand drift") runs as its own small look-adjust-look loop; a settings change is a plain command batch.</li>
+</ul>
+</div>
+<div>
+<h3>What stays deterministic</h3>
+<ul class="tight">
+<li>The spec, the plan and the command log save with the project.</li>
+<li>Same input plus same log rebuilds the same .chaos bytes with the agent turned off.</li>
+<li>The agent is the only networked part. Preview frames and the clip summary go to the API when it is used, a few cents of tokens per round.</li>
+<li>Credentials: <code>ant auth login</code> on your machine, or an API key.</li>
+</ul>
+</div>
+</div>
+</div></section>
+
+<section id="keyposes" class="band"><div class="wrap two">
+<div>
+<h2>Still images become key poses, and springs make the motion</h2>
+<p>A handful of photos gives poses, not motion. Each image is solved to a pose (2D joints plus Taylor lift, or SAM 3D Body for rotations); you set the time between them; second-order dynamics fill the in-betweens with overshoot and settle.</p>
+<p><code>k1 = ζ/(πf)  k2 = 1/(2πf)²  k3 = rζ/(2πf)</code></p>
+<p>f sets speed, ζ damping (below 1 overshoots), r the anticipation at the start. Integrate with semi-implicit Euler and clamp k2 to at least max(dt²/2 + dt·k1/2, dt·k1) so long frames never explode.</p>
+<h3>What the reference sheet needs beyond poses</h3>
+<ul class="tight">
+<li>Hand and chest rotations, not just positions (bat angle, torso twist).</li>
+<li>Props: hand sockets, detach and attach events, a bat arc with spin.</li>
+<li>Finger presets (grip, open, point) and face presets from existing blendshapes.</li>
+<li>Events on the timeline: ground-crack VFX, sound, blink.</li>
+<li>Extra in-between poses: 5 frames become about 8 to 12 authored key poses.</li>
+</ul>
+</div>
+<figure class="dg"><div class="fig" style="min-height:320px"><svg id="spring" role="img" aria-label="Spring step responses for three settings: stiff landing, floaty toss, snappy settle."></svg></div><figcaption>Real step responses from the formula above: hips moving to a new key pose under three settings.</figcaption></figure>
+</div></section>
+
+<section id="build" class="band"><div class="wrap">
+<h2>Build order is the one open decision; the proposed phase map follows option B</h2>
+<div class="two">
+<div>
+<h3>A · Format first</h3>
+<div class="chips"><span class="chip first">Codec + viewer on CMU</span><span class="arr">→</span><span class="chip">Video front end</span><span class="arr">→</span><span class="chip">Cleanup</span><span class="arr">→</span><span class="chip">Director</span></div>
+<p class="small" style="margin-top:6px">Proves tiny files first; weeks before your own clip moves.</p>
+<h3>B · Vertical slice first (recommended)</h3>
+<div class="chips"><span class="chip first">Clip → 2D → 3D → .chaos v0 → viewport</span><span class="arr">→</span><span class="chip">Cleanup</span><span class="arr">→</span><span class="chip">Codec</span><span class="arr">→</span><span class="chip">Images</span><span class="arr">→</span><span class="chip">Director</span></div>
+<p class="small" style="margin-top:6px">Your clip moves a skeleton early; C++, Vulkan and the pipeline from day one. Only the codec chunk changes along the way.</p>
+<h3>C · Key poses first</h3>
+<div class="chips"><span class="chip first">Images → key poses → springs</span><span class="arr">→</span><span class="chip">Video</span><span class="arr">→</span><span class="chip">Codec</span><span class="arr">→</span><span class="chip">Director</span></div>
+<p class="small" style="margin-top:6px">Closest to the custom-pose goal; best image model has no C++ path yet.</p>
+</div>
+<div>
+<p>The research report itself suggests A, because the format is fully specified and testable now. B keeps that advantage by fixing the chunk layout and versioning on day one while the codec matures, and adds a working end-to-end tool early. The command system the Director needs exists from phase 0 in every option.</p>
+<p class="small">Phases below are a proposal for option B and will be detailed, with tasks and exit tests, in the written plan after the design is approved.</p>
+</div>
+</div>
+<div class="scroll" style="margin-top:18px"><table class="stack">
+<thead><tr><th>Phase</th><th>Goal</th><th>Sub-phases</th><th>Done when</th></tr></thead>
+<tbody>
+<tr><td>0 Foundations</td><td>A project that builds, tests and fails safely</td><td>CMake presets and vcpkg; core error type, logging, atomic file I/O; command system with undo, log and transactions; frozen .chaos container; test and fuzz harness; Vulkan window with ImGui</td><td>App opens on MoltenVK; tests pass</td></tr>
+<tr><td>1 Vertical slice</td><td>Your clip moves a skeleton</td><td>FFmpeg decode with pts; RTMPose via ONNX Runtime; naive per-frame lift; .chaos v0 with raw samples; project file with cached detections; viewport playback</td><td>A 10 s static-camera clip plays as a skeleton and round-trips through .chaos</td></tr>
+<tr><td>2 3D and cleanup</td><td>Clean, game-ready rotations</td><td>Reject and fill; One Euro and Butterworth; bone lengths; Taylor lift with shortest-path signs; swing-twist rotations; contacts; foot-lock IK</td><td>Feet stay planted; joint angles stable on the evaluation set</td></tr>
+<tr><td>3 Codec</td><td>0.01 cm error, about 3 KB/s expected</td><td>Track classes; segments; range reduction; variable bit rate against virtual-vertex error; ACL comparison; reader fuzzing</td><td>Error target met on CMU and on own clips</td></tr>
+<tr><td>4 Rig and similarity</td><td>Your character, scored</td><td>ufbx import; bone mapping (DFS, names, Hungarian); similarity solver; score timeline; auto-tune; RIGS chunk</td><td>Your FBX rig plays the solved clip with scores shown</td></tr>
+<tr><td>5 Editor and key poses</td><td>Fix and author by hand</td><td>Timeline and curve view; KLT-assisted joint correction; image key poses; springs; props and events</td><td>The five-pose entry sequence built from images</td></tr>
+<tr><td>6 Director and hardening</td><td>Plain-language edits, shippable tool</td><td>Director over libcurl: expand, plan, approve, parallel execution, rollback, verify; driver bundling; LGPL compliance; performance pass; licence review</td><td>A plain-language edit works and rolls back; release build on a clean Mac</td></tr>
+<tr><td>Next</td><td>Unity side</td><td>Unity-Reverse-Chaos plugin: decoder, retarget, runtime IK from contact channels</td><td>Discussed separately</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section id="risks" class="band"><div class="wrap two">
+<div>
+<h2>Open risks, smaller than they first look</h2>
+<ul class="tight">
+<li>Single-view depth stays ambiguous; Taylor's sign choice and joint limits carry most of it, a second phone removes it.</li>
+<li>Pretrained weight licences (COCO, Human3.6M) need legal review before release.</li>
+<li>Copyright and likeness of online source videos were not researched.</li>
+<li>No published benchmark covers throws, jumps or crouches: build your own evaluation set.</li>
+<li>No measured RTMPose speed on M-series CoreML yet.</li>
+<li>Meshcapade's 2026 status is unconfirmed (single source).</li>
+<li>KosmicKrisp conformance year differs between sources; Khronos says 2026.</li>
+</ul>
+<p class="small">Figures above come from the research report and its notes; computed values (bytes per second, Hitwicket runtime cost) are marked as estimates where they appear.</p>
+</div>
+<div>
+<h3>Key sources</h3>
+<ul class="tight small">
+<li><a href="https://github.com/nfrechette/acl/blob/develop/docs/cmu_performance.md">ACL CMU benchmark</a> · <a href="https://nfrechette.github.io/2020/08/09/animation_data_numbers/">Animation data in numbers</a></li>
+<li><a href="https://gafferongames.com/post/snapshot_compression/">Smallest-three quaternions</a> · <a href="https://www.w3.org/TR/png-3/">PNG chunk spec</a></li>
+<li><a href="https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose">RTMPose</a> · <a href="https://onnxruntime.ai/docs/execution-providers/CoreML-ExecutionProvider.html">ONNX Runtime CoreML EP</a></li>
+<li><a href="https://www.cis.upenn.edu/~cjtaylor/PUBLICATIONS/pdfs/TaylorCVIU2000.pdf">Taylor 2000</a> · <a href="https://github.com/perfanalytics/pose2sim">Pose2Sim</a></li>
+<li><a href="https://smpl-x.is.tue.mpg.de/modellicense.html">SMPL-X licence</a> · <a href="https://github.com/facebookresearch/sam-3d-body">SAM 3D Body</a> · <a href="https://github.com/facebookresearch/MHR">MHR</a></li>
+<li><a href="https://gery.casiez.net/1euro/">One Euro filter</a> · <a href="https://mathweb.ucsd.edu/%7esbuss/ResearchWeb/ikmethods/iksurvey.pdf">Buss IK survey</a> · <a href="https://research.cs.wisc.edu/graphics/Gallery/kovar.vol/Cleanup">Kovar footskate cleanup</a></li>
+<li><a href="https://docs.unity.com/en-us/engine/current/script-reference/unityengine/humanposehandler">Unity HumanPoseHandler</a> · <a href="https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-animation-retargeting-in-unreal-engine">UE IK Retargeter</a></li>
+<li><a href="https://www.khronos.org/news/permalink/from-portability-to-conformance-a-new-chapter-for-layered-vulkan-on-apple">Khronos on KosmicKrisp</a> · <a href="https://ffmpeg.org/legal.html">FFmpeg legal</a></li>
+</ul>
+</div>
+</div></section>
+
+<script>
+{
+const NS='http://www.w3.org/2000/svg';
+const P={
+land:{h:[46,100],n:[54,116],pe:[70,160],ls:[44,120],rs:[66,118],le:[34,150],lw:[30,210],re:[82,140],rw:[94,152],lh:[62,162],rh:[78,160],lk:[48,206],rk:[96,186],la:[24,212],ra:[100,212],bat:[[94,152],[104,206]]},
+stand:{h:[60,42],n:[60,60],pe:[60,118],ls:[46,64],rs:[74,64],le:[42,92],lw:[40,116],re:[78,92],rw:[80,116],lh:[52,120],rh:[68,120],lk:[50,166],rk:[70,166],la:[48,212],ra:[72,212],bat:[[80,116],[88,180]]},
+toss:{h:[62,42],n:[60,60],pe:[60,118],ls:[46,64],rs:[74,64],le:[40,92],lw:[38,116],re:[88,40],rw:[96,18],lh:[52,120],rh:[68,120],lk:[48,166],rk:[72,166],la:[42,212],ra:[80,212],bat:[[104,-14],[128,-40]]},
+catch:{h:[60,44],n:[60,62],pe:[60,120],ls:[46,66],rs:[74,64],le:[30,84],lw:[16,94],re:[86,42],rw:[90,20],lh:[52,122],rh:[68,122],lk:[44,168],rk:[76,168],la:[34,212],ra:[86,212],bat:[[90,20],[94,-36]]},
+point:{h:[60,42],n:[60,60],pe:[60,118],ls:[46,64],rs:[74,64],le:[28,66],lw:[8,64],re:[86,90],rw:[70,72],lh:[52,120],rh:[68,120],lk:[48,166],rk:[72,166],la:[44,212],ra:[78,212],bat:[[70,72],[36,40]]}
+};
+const B=[['n','pe'],['ls','rs'],['ls','le'],['le','lw'],['rs','re'],['re','rw'],['lh','rh'],['lh','lk'],['lk','la'],['rh','rk'],['rk','ra']];
+const J=['n','pe','ls','rs','le','lw','re','rw','lh','rh','lk','rk','la','ra'];
+const fig=(p,x,y,s)=>{let o=`<g transform="translate(${x} ${y}) scale(${s})">`;
+o+=`<line x1="${p.bat[0][0]}" y1="${p.bat[0][1]}" x2="${p.bat[1][0]}" y2="${p.bat[1][1]}" stroke="var(--mute)" stroke-width="6" stroke-linecap="round"/>`;
+for(const[a,b]of B)o+=`<line class="ld" x1="${p[a][0]}" y1="${p[a][1]}" x2="${p[b][0]}" y2="${p[b][1]}"/>`;
+o+=`<circle cx="${p.h[0]}" cy="${p.h[1]}" r="11" class="ln"/>`;
+for(const j of J)o+=`<circle class="fr" cx="${p[j][0]}" cy="${p[j][1]}" r="3.6"/>`;
+return o+'</g>'};
+const hero=document.getElementById('hero');
+if(hero){const keys=['land','stand','toss','catch','point'],names=['Land','Rise','Toss','Catch','Point'];
+let o=`<defs><marker id="mh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>`;
+o+=`<line class="lm" x1="20" y1="264" x2="760" y2="264"/>`;
+keys.forEach((k,i)=>{const x=30+i*148;o+=fig(P[k],x,50,1);o+=`<text x="${x+40}" y="292" class="tb">${names[i]}</text><text x="${x+40}" y="310" class="t2">key pose ${i+1}</text>`;if(i<4)o+=`<path class="lm" d="M${x+116} 170H${x+140}" marker-end="url(#mh)"/>`});
+o+=`<path class="ln" d="M772 170H812" marker-end="url(#mh)"/>`;
+const ch=[['SIG','bxr'],['SKEL','bx'],['TRAK','bx'],['SEGM','bxd'],['CNTC','bx'],['META','bx']];
+ch.forEach((c,i)=>{const y=60+i*34;o+=`<rect class="${c[1]}" x="820" y="${y}" width="${c[0]==='SEGM'?250:150}" height="28" rx="4"/><text x="832" y="${y+19}" class="t2">${c[0]}</text>`});
+o+=`<text x="820" y="288" class="tb">clip.chaos</text><text x="820" y="306" class="t2">about 3 KB per second</text>`;
+hero.innerHTML=o}
+const kp=document.getElementById('kp');
+if(kp){const p=P.stand;let o=`<g transform="translate(40 50) scale(1.15)">`;
+for(const[a,b]of B)o+=`<line class="ld" x1="${p[a][0]}" y1="${p[a][1]}" x2="${p[b][0]}" y2="${p[b][1]}"/>`;
+o+=`<circle cx="${p.h[0]}" cy="${p.h[1]}" r="11" class="ln"/>`;
+for(const j of J)o+=`<circle class="fr" cx="${p[j][0]}" cy="${p[j][1]}" r="3.6"/>`;
+[[46,216],[56,220],[40,220],[74,216],[84,220],[66,220],[60,36],[60,26],[60,100]].forEach(q=>o+=`<circle cx="${q[0]}" cy="${q[1]}" r="5" fill="none" stroke="var(--dusk)" stroke-width="1.6"/>`);
+o+='</g>';
+const rows=[['17','COCO body: no feet, no hands'],['26','Halpe26: adds heel, big and small toe'],['133','Whole-body: hands and face too']];
+rows.forEach((r,i)=>{const y=80+i*80;o+=`<text x="230" y="${y}" style="font:300 34px 'Inter Tight',sans-serif;fill:${i===1?'var(--rose)':'currentColor'}">${r[0]}</text><text x="300" y="${y-6}" class="t2">${r[1]}</text>`});
+kp.innerHTML=o}
+const bm=document.getElementById('bm');
+if(bm){const L=['mixamorig:Hips','mixamorig:Spine','mixamorig:Spine1','mixamorig:Spine2','mixamorig:Neck','mixamorig:LeftArm','mixamorig:LeftForeArm','mixamorig:LeftUpLeg','mixamorig:LeftLeg'],R=['Hips','Spine','Chest','UpperChest','Neck','LeftUpperArm','LeftLowerArm','LeftUpperLeg','LeftLowerLeg'];
+let o='';L.forEach((n,i)=>{const y=50+i*30;o+=`<text x="20" y="${y+4}" class="t2">${n}</text><circle class="fd" cx="196" cy="${y}" r="4"/><circle class="fr" cx="324" cy="${y}" r="4"/><text x="334" y="${y+4}" class="t2">${R[i]}</text><line class="${i===3?'lr':'lm'}" x1="200" y1="${y}" x2="320" y2="${y}"/>`});
+o+=`<text x="210" y="${50+3*30-8}" class="t2" style="fill:var(--rose)">tie: Hungarian</text>`;bm.innerHTML=o}
+const tr=document.getElementById('trel');
+if(tr){const cols=6,rows=4,X=i=>40+i*88,Y=j=>40+j*52,best=[1,1,2,2,1,0];let o='';
+for(let i=0;i<cols-1;i++)for(let a=0;a<rows;a++)for(let b=0;b<rows;b++)o+=`<line class="lm" x1="${X(i)}" y1="${Y(a)}" x2="${X(i+1)}" y2="${Y(b)}" opacity=".35"/>`;
+for(let i=0;i<cols-1;i++)o+=`<line class="lr" x1="${X(i)}" y1="${Y(best[i])}" x2="${X(i+1)}" y2="${Y(best[i+1])}" stroke-width="3"/>`;
+for(let i=0;i<cols;i++){for(let j=0;j<rows;j++)o+=`<circle cx="${X(i)}" cy="${Y(j)}" r="${best[i]===j?8:6}" class="${best[i]===j?'fr':'fd'}"/>`;o+=`<text x="${X(i)-10}" y="250" class="t2">f${i+1}</text>`}
+tr.innerHTML=o}
+const sc=document.getElementById('score');
+if(sc){let o='',q=11;const r2=()=>(q=q*16807%2147483647)/2147483647;for(let i=0;i<60;i++){const v=i>34&&i<42?.3+r2()*.2:.75+r2()*.25;o+=`<i style="display:block;height:26px;border-radius:2px;background:color-mix(in srgb,var(--rose) ${Math.round(v*100)}%,var(--no))"></i>`}sc.innerHTML=o}
+const units=document.getElementById('units');
+if(units){let o='';for(let i=0;i<100;i++)o+=`<i class="${i<8?'a':i<19?'m':''}"></i>`;units.innerHTML=o}
+const sizes=document.getElementById('sizes');
+if(sizes){const d=[['Raw float TRS',60],['BVH text',42],['Float quaternions',24],['glTF 16-bit',12.5],['ACL-class .chaos',2.5]];
+sizes.innerHTML=d.map(r=>`<div class="bar${r[1]<5?' hi':''}"><span>${r[0]}</span><i style="width:${r[1]/60*100}%"></i><b>${Math.round(r[1]*10)} KB</b></div>`).join('')}
+const plot=(id,fn)=>{const s=document.getElementById(id);if(!s)return;const draw=()=>{const W=s.clientWidth,H=s.clientHeight;if(W<10)return;s.innerHTML=fn(W,H)};const ro=new ResizeObserver(draw);ro.observe(s);draw()};
+let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const raw=[],sm=[];{let y=0,f=0;for(let i=0;i<160;i++){const t=i<60?0:i<80?(i-60)/20:1;const v=t+(rnd()-.5)*.14;raw.push(v);const a=i<60||i>85?.12:.55;f=f+a*(v-f);sm.push(f)}}
+plot('filt',(W,H)=>{const m=24,x=i=>m+i/159*(W-2*m),y=v=>H-m-(v+.15)/1.3*(H-2*m);const pl=a=>a.map((v,i)=>`${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+return `<polyline class="ld" points="${pl(raw)}" stroke-width="1.2"/><polyline class="lr" points="${pl(sm)}"/><text x="${m}" y="16" class="t2">raw</text><text x="${m+40}" y="16" class="t2" style="fill:var(--rose)">filtered</text><line class="lm" x1="${m}" y1="${H-m}" x2="${W-m}" y2="${H-m}"/><text x="${W-m-40}" y="${H-6}" class="t2">time</text>`});
+plot('contact',(W,H)=>{const m=26,n=120,x=i=>m+i/(n-1)*(W-2*m);const ht=[],sp=[];for(let i=0;i<n;i++){const ph=(i%60)/60;const h=ph<.45?0.04+rnd()*.03:Math.sin((ph-.45)/.55*Math.PI)*.9+.04;ht.push(h)}for(let i=0;i<n;i++)sp.push(Math.min(1,Math.abs((ht[Math.min(n-1,i+1)]-ht[Math.max(0,i-1)]))*7+(ht[i]>.1?.25:0)));
+const yh=v=>H-m-v*(H-2*m)*.9;let o='';let run=null;for(let i=0;i<=n;i++){const c=i<n&&ht[i]<.12&&sp[i]<.2;if(c&&run===null)run=i;if(!c&&run!==null){o+=`<rect x="${x(run)}" y="${m}" width="${x(i-1)-x(run)}" height="${H-2*m}" fill="var(--rose)" opacity=".14"/>`;run=null}}
+const pl=a=>a.map((v,i)=>`${x(i).toFixed(1)},${yh(v).toFixed(1)}`).join(' ');
+o+=`<polyline class="ld" points="${pl(ht)}"/><polyline class="lm" points="${pl(sp)}" stroke-dasharray="3 3"/><line class="lr dash" x1="${m}" y1="${yh(.12)}" x2="${W-m}" y2="${yh(.12)}" stroke-width="1"/>`;
+o+=`<text x="${m}" y="16" class="t2" style="fill:var(--dusk)">height</text><text x="${m+60}" y="16" class="t2">speed (dashed)</text>${W>420?`<text x="${W-m-110}" y="16" class="t2" style="fill:var(--rose)">threshold</text>`:''}<line class="lm" x1="${m}" y1="${H-m}" x2="${W-m}" y2="${H-m}"/>`;return o});
+const step=(f,z,r)=>{const k1=z/(Math.PI*f),k2=1/((2*Math.PI*f)**2),k3=r*z/(2*Math.PI*f),dt=1/120;let y=0,yd=0,xp=0;const out=[];for(let i=0;i<180;i++){const x=1,xd=(x-xp)/dt;xp=x;const k2s=Math.max(k2,dt*dt/2+dt*k1/2,dt*k1);y=y+dt*yd;yd=yd+dt*(x+k3*xd-y-k1*yd)/k2s;out.push(y)}return out};
+const S=[['stiff landing',3,.45,0,'var(--rose)'],['floaty toss',1.1,.8,0,'var(--dusk)'],['snappy settle',4,.3,-.6,'var(--mute)']].map(s=>({n:s[0],c:s[4],d:step(s[1],s[2],s[3])}));
+plot('spring',(W,H)=>{const ml=30,mr=W<520?16:120,mt=20,mb=30,x=i=>ml+i/179*(W-ml-mr);let lo=0,hi=1;for(const s of S)for(const v of s.d){lo=Math.min(lo,v);hi=Math.max(hi,v)}const y=v=>mt+(hi-v)/(hi-lo)*(H-mt-mb);
+let o=`<line class="lm" x1="${ml}" y1="${y(1)}" x2="${W-mr}" y2="${y(1)}" stroke-dasharray="3 3"/><text x="4" y="${y(1)+4}" class="t2">1</text><text x="4" y="${y(0)+4}" class="t2">0</text><line class="lm" x1="${ml}" y1="${y(0)}" x2="${W-mr}" y2="${y(0)}"/><text x="${ml}" y="${H-8}" class="t2">0 s</text><text x="${W-mr-30}" y="${H-8}" class="t2">1.5 s</text>`;
+S.forEach((s,k)=>{o+=`<polyline fill="none" stroke="${s.c}" stroke-width="2" points="${s.d.map((v,i)=>`${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}"/>`;if(W>=520)o+=`<text x="${W-mr+8}" y="${y(s.d[179])+(k-1)*16+4}" class="t2" style="fill:${s.c}">${s.n}</text>`;else o+=`<text x="${ml+k*100}" y="14" class="t2" style="fill:${s.c}">${s.n}</text>`});return o});
+}
+</script>
+</body>
+</html>
