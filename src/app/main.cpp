@@ -1,4 +1,7 @@
+#include "app/bake_cli.h"
 #include "app/imgui_layer.h"
+#include "app/skeleton_renderer.h"
+#include "app/ui/panels.h"
 #include "app/vk_context.h"
 #include "core/log.h"
 
@@ -6,6 +9,7 @@
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 
+#include <algorithm>
 #include <csignal>
 #include <cstdio>
 #include <string_view>
@@ -33,23 +37,19 @@ int run_probe() {
   return 0;
 }
 
-void draw_ui(const chaos::GpuInfo& gpu) {
-  ImGui::DockSpaceOverViewport();
-  ImGui::Begin("GPU");
-  ImGui::Text("Device: %s", gpu.device_name.c_str());
-  ImGui::Text("Driver: %s", gpu.driver_name.c_str());
-  ImGui::Text("Vulkan: %u.%u.%u", VK_API_VERSION_MAJOR(gpu.api_version), VK_API_VERSION_MINOR(gpu.api_version),
-              VK_API_VERSION_PATCH(gpu.api_version));
-  ImGui::End();
-}
-
-int run_window(GLFWwindow* window) {
+int run_window(GLFWwindow* window, const chaos::PoseModelPaths& models) {
   auto vk = chaos::VkContext::create(window);
   if (!vk) return fail(vk.error());
   auto ui = chaos::ImGuiLayer::create(window, **vk);
   if (!ui) return fail(ui.error());
+  auto skeleton = chaos::SkeletonRenderer::create(**vk);
+  if (!skeleton) return fail(skeleton.error());
   const chaos::GpuInfo gpu = (*vk)->info();
   chaos::log(chaos::LogLevel::info, "GPU: " + gpu.device_name + " / " + gpu.driver_name);
+
+  chaos::AppModel model;
+  chaos::AppController controller(model, models);  // destroyed first: joins the worker before model goes
+  chaos::Panels panels(gpu.device_name + " / " + gpu.driver_name);
 
   while (!glfwWindowShouldClose(window) && !g_quit) {
     glfwPollEvents();
@@ -58,18 +58,34 @@ int run_window(GLFWwindow* window) {
       continue;
     }
     (*ui)->begin_frame();
-    draw_ui(gpu);
+    panels.draw(model, controller);
     (*ui)->end_frame();  // always closes the ImGui frame, also when draw_frame skips it
-    auto drawn = (*vk)->draw_frame([&](VkCommandBuffer cmd) { (*ui)->record(cmd); });
+    controller.tick(ImGui::GetIO().DeltaTime);
+    const auto lines = chaos::viewport_lines(model);
+    auto drawn = (*vk)->draw_frame([&](VkCommandBuffer cmd) {
+      const VkExtent2D ext = (*vk)->extent();
+      (*skeleton)->set_lines(lines);
+      (*skeleton)->record(cmd, ext, panels.camera().view_proj(static_cast<float>(ext.width) / std::max(1u, ext.height)));
+      (*ui)->record(cmd);
+    });
     if (!drawn) return fail(drawn.error());
   }
-  return 0;  // ui is destroyed before vk: reverse declaration order
+  return 0;  // locals are destroyed in reverse order: controller, then skeleton, ui, vk
+}
+
+// Last line of defence: an exception escaping the loop is reported instead of terminating.
+int guarded_run(GLFWwindow* window, const chaos::PoseModelPaths& models) {
+  auto r = chaos::guarded([&]() -> chaos::Result<int> { return run_window(window, models); });
+  return r ? *r : fail(r.error());
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
   if (argc > 1 && std::string_view(argv[1]) == "--probe") return run_probe();
+  // shortcut: model paths point into the build tree; bundling comes in phase 6.
+  const chaos::PoseModelPaths models{CHAOS_YOLOX_ONNX, CHAOS_RTMPOSE_ONNX};
+  if (argc > 1 && std::string_view(argv[1]) == "--bake") return chaos::run_bake(argc, argv, models);
 
   std::signal(SIGINT, [](int) { g_quit = 1; });
   std::signal(SIGTERM, [](int) { g_quit = 1; });
@@ -79,7 +95,7 @@ int main(int argc, char** argv) {
   if (!glfwInit()) return fail(chaos::make_error(chaos::Errc::vulkan, "glfwInit failed"));
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
   GLFWwindow* window = glfwCreateWindow(1280, 800, "Chaos Engine", nullptr, nullptr);
-  int code = window ? run_window(window) : fail(chaos::make_error(chaos::Errc::vulkan, "cannot create window"));
+  int code = window ? guarded_run(window, models) : fail(chaos::make_error(chaos::Errc::vulkan, "cannot create window"));
   if (window) glfwDestroyWindow(window);
   glfwTerminate();
   return code;

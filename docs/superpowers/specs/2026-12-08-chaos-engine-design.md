@@ -243,6 +243,15 @@ A reader that ignores `RIGS` gets canonical, reusable motion. A reader that unde
 - Credentials: `ant auth login` on the machine, or an API key. Never stored in the project or log.
 - The Director is the only networked component.
 
+### 11.3 Analysis assist (optional, minimal AI)
+- The engine first solves every frame algorithmically. Weak landmarks fall back down fixed tiers (heel → ankle → knee; head → nose → neck) using body proportions, so a hidden heel or a lowered face never drops a frame. Inferred joints are marked (confidence < 0.5, drawn amber).
+- After analysis the engine lists **issue spans** it found on its own: frame ranges where a landmark stayed inferred for long, the subject was lost, confidence dropped, or left/right likely swapped.
+- The user sees the list and is asked whether to enhance those spans with AI. Off by default; declining changes nothing.
+- On yes, each issue type has its own **pre-baked prompt**, versioned in the repo. The engine fills it with only that span's compact numeric summary (joint ids, frame range, scores, neighbouring poses) and, only when the issue type needs it, one or two small cropped frames.
+- One request per span, single turn, structured output, no tool loop, no thinking, small `max_tokens`. Smallest model that passes the issue-type eval (start with Claude Haiku 5.5, `claude-haiku-5-5`).
+- The answer is engine commands only (for example "use the neck tier for the head in frames 40–55", "swap left/right in frames 12–18"). The algorithm then re-solves those frames. Same AI rule as the Director: the agent never writes joint data. Every hint is an undoable command in the log.
+- Token and cost estimate is shown before sending; the user can approve per span or all at once.
+
 ## 12. Error handling
 
 All module boundaries return `std::expected<T, chaos::Error>`. No exceptions cross a module boundary.

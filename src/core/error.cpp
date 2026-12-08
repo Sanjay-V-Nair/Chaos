@@ -21,6 +21,9 @@ std::string_view to_string(Errc code) {
     case Errc::nothing_to_redo: return "nothing_to_redo";
     case Errc::unknown_command: return "unknown_command";
     case Errc::vulkan: return "vulkan";
+    case Errc::missing_chunk: return "missing_chunk";
+    case Errc::cancelled: return "cancelled";
+    case Errc::no_subject: return "no_subject";
   }
   return "unknown";
 }

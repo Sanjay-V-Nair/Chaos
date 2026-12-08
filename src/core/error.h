@@ -1,5 +1,6 @@
 #pragma once
 
+#include <exception>
 #include <expected>
 #include <string>
 #include <string_view>
@@ -22,6 +23,9 @@ enum class Errc {
   nothing_to_redo,
   unknown_command,
   vulkan,
+  missing_chunk,
+  cancelled,
+  no_subject,
 };
 
 struct Error {
@@ -33,6 +37,17 @@ template <class T>
 using Result = std::expected<T, Error>;
 
 Error make_error(Errc code, std::string message);
+
+// Runs fn and turns any escaping std::exception (bad_alloc, library errors) into Errc::io,
+// for code paths where a throw would otherwise reach std::terminate.
+template <class F>
+auto guarded(F&& fn) -> decltype(fn()) {
+  try {
+    return fn();
+  } catch (const std::exception& e) {
+    return std::unexpected(make_error(Errc::io, std::string("unexpected exception: ") + e.what()));
+  }
+}
 std::string_view to_string(Errc code);
 
 }  // namespace chaos

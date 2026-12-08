@@ -22,7 +22,8 @@
         "CHAOS_SANITIZE": "ON",
         "CHAOS_FUZZ": "ON",
         "CHAOS_TESTS": "OFF",
-        "CHAOS_APP": "OFF"
+        "CHAOS_APP": "OFF",
+        "CHAOS_MEDIA": "OFF"
       }
     },
     {

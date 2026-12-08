@@ -10,3 +10,10 @@ TEST_CASE("Result carries value or error") {
   REQUIRE(bad.error().code == chaos::Errc::truncated);
   REQUIRE(chaos::to_string(chaos::Errc::truncated) == "truncated");
 }
+
+TEST_CASE("guarded turns a thrown exception into an error") {
+  auto r = chaos::guarded([]() -> chaos::Result<int> { throw std::bad_alloc(); });
+  REQUIRE_FALSE(r);
+  CHECK(r.error().code == chaos::Errc::io);
+  CHECK(chaos::guarded([]() -> chaos::Result<int> { return 7; }).value() == 7);
+}

@@ -49,9 +49,14 @@ class VkContext {
   std::uint32_t queue_family() const { return queue_family_; }
   VkFormat swapchain_format() const { return swapchain_.image_format; }
   std::uint32_t image_count() const { return swapchain_.image_count; }
+  VkExtent2D extent() const { return swapchain_.extent; }
+
+  static constexpr std::uint32_t kFramesInFlight = 2;
+  // The frame being recorded. Its fence has been waited on once draw_frame calls the RecordFn,
+  // so per-frame resources indexed by it are free to overwrite from inside the RecordFn.
+  std::uint32_t frame_index() const { return frame_index_; }
 
  private:
-  static constexpr std::uint32_t kFramesInFlight = 2;
 
   struct Frame {
     VkCommandPool pool = VK_NULL_HANDLE;

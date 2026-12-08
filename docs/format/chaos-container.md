@@ -69,6 +69,33 @@ Payloads are defined in later versions; this table fixes only names and critical
 | `META` | no | Source timebase and per-frame timestamps, tool version, settings hash |
 | `RIGS` | no | The user's FBX rig, the motion re-solved in that rig's bone space, and the bone map to the canonical skeleton |
 
+## v0 payloads (development only)
+
+Phase 1 stores joint positions. These payloads are not supported by any released reader; phase 3 replaces them with codec v1 and its own version number. All integers little-endian.
+
+`SKEL` (critical):
+
+| Size | Field |
+|---|---|
+| 2 | u16 version = 0 |
+| 2 | u16 joint count J |
+| per joint | i16 parent (-1 = root), u8 name length, name bytes (UTF-8) |
+
+Parents must form a forest: every parent is -1 or another joint, with no cycles.
+
+`SEGM` (critical):
+
+| Size | Field |
+|---|---|
+| 2 | u16 codec version = 0 |
+| 2 | u16 joint count (must equal SKEL's J) |
+| 4 | u32 frame count F |
+| 8·F | f64 frame times, seconds |
+| 12·F·J | f32 positions x, y, z per joint per frame, metres, Y up |
+| 4·F·J | f32 confidence per joint per frame (0 = filled or missing) |
+
+`META` (ancillary): UTF-8 `key=value` lines.
+
 ## Reference file
 
 `tests/codec/golden/two_chunks.chaos` (160 bytes) holds a critical `SKEL` chunk with payload `abc`, an ancillary `META` chunk with payload bytes 0–19, and the `END ` chunk.
