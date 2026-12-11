@@ -24,7 +24,7 @@ int fail(const Error& e) {
 }
 
 int usage() {
-  std::fprintf(stderr, "error: invalid_argument: usage: chaos_app --bake <video> <project_dir> <out.chaos> [--subject <index>] [--height <m>] [--full-body 0|1] [--box <frame>,<x1>,<y1>,<x2>,<y2>]...\n");
+  std::fprintf(stderr, "error: invalid_argument: usage: chaos_app --bake <video> <project_dir> <out.chaos> [--subject <index>] [--height <m>] [--full-body 0|1] [--deep 1] [--box <frame>,<x1>,<y1>,<x2>,<y2>]...\n");
   return 1;
 }
 
@@ -46,8 +46,8 @@ Result<std::unique_ptr<Project>> open_or_create(const fs::path& dir, const fs::p
   return p;
 }
 
-Result<void> ensure_detections(Project& project, const PoseModelPaths& models) {
-  if (project.detections()) {
+Result<void> ensure_detections(Project& project, const PoseModelPaths& models, bool deep) {
+  if (project.detections() && !deep) {
     std::printf("reused cached detections\n");
     return {};
   }
@@ -56,7 +56,7 @@ Result<void> ensure_detections(Project& project, const PoseModelPaths& models) {
   auto body = BodyEstimator::create(models.body);
   if (!body) return std::unexpected(body.error());
   Progress progress;
-  auto cache = analyze_video(project.source(), project.source_hash(), **pose, **body, progress);
+  auto cache = analyze_video(project.source(), project.source_hash(), **pose, **body, progress, deep);
   if (!cache) return std::unexpected(cache.error());
   return project.store_detections(*cache);
 }
@@ -69,12 +69,17 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
   std::optional<std::uint32_t> subject;
   std::optional<float> height;
   std::optional<std::uint32_t> full_body;
+  bool deep = false;
   std::vector<std::string> boxes;  // "<frame> <x1> <y1> <x2> <y2>", the add_subject_box params
   for (int i = 5; i + 1 < argc; i += 2) {
     const std::string_view flag = argv[i], value = argv[i + 1];
     if (flag == "--subject" && (subject = parse<std::uint32_t>(value))) continue;
     if (flag == "--height" && (height = parse<float>(value))) continue;
     if (flag == "--full-body" && (full_body = parse<std::uint32_t>(value)) && *full_body <= 1) continue;
+    if (flag == "--deep" && value == "1") {
+      deep = true;
+      continue;
+    }
     if (flag == "--box") {
       boxes.emplace_back(value);
       std::replace(boxes.back().begin(), boxes.back().end(), ',', ' ');
@@ -87,7 +92,7 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
   auto project = open_or_create(dir, video);
   if (!project) return fail(project.error());
   Project& p = **project;
-  if (auto r = ensure_detections(p, models); !r) return fail(r.error());
+  if (auto r = ensure_detections(p, models, deep); !r) return fail(r.error());
 
   if (height)
     if (auto r = p.commands().execute(make_set_subject_height(p.session(), *height)); !r) return fail(r.error());
@@ -136,16 +141,23 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
 }
 
 int run_eval(int argc, char** argv, const PoseModelPaths& models) {
-  const bool has_height = argc == 6 && std::string_view(argv[4]) == "--height";
-  const std::optional<float> height = has_height ? parse<float>(argv[5]) : std::nullopt;
-  if (!(argc == 4 || (has_height && height))) {
-    std::fprintf(stderr, "error: invalid_argument: usage: chaos_app --eval <video> <project_dir> [--height <m>]\n");
+  std::optional<float> height;
+  bool deep = false;
+  bool ok = argc >= 4 && argc % 2 == 0;
+  for (int i = 4; ok && i + 1 < argc; i += 2) {
+    const std::string_view flag = argv[i], value = argv[i + 1];
+    if (flag == "--height") ok = (height = parse<float>(value)).has_value();
+    else if (flag == "--deep") ok = deep = value == "1";
+    else ok = false;
+  }
+  if (!ok) {
+    std::fprintf(stderr, "error: invalid_argument: usage: chaos_app --eval <video> <project_dir> [--height <m>] [--deep 1]\n");
     return 1;
   }
   auto project = open_or_create(argv[3], argv[2]);
   if (!project) return fail(project.error());
   Project& p = **project;
-  if (auto r = ensure_detections(p, models); !r) return fail(r.error());
+  if (auto r = ensure_detections(p, models, deep); !r) return fail(r.error());
   if (height)
     if (auto r = p.commands().execute(make_set_subject_height(p.session(), *height)); !r) return fail(r.error());
   if (auto r = p.save(); !r) return fail(r.error());

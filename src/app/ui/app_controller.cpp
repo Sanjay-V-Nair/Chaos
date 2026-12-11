@@ -89,13 +89,14 @@ void AppController::start_job(std::string status, Job job) {
   });
 }
 
-void AppController::start_analysis() {
+void AppController::start_analysis(bool deep) {
   if (!model_.project) return start_job("", {});  // reports "open or create a project first"
   box_job_ = false;
   // The worker gets copies: the project may not be touched off the main thread.
-  start_job("analysing...", [this, video = model_.project->source(), hash = model_.project->source_hash()](
-                                PoseEstimator& pose, BodyEstimator& body) {
-    return analyze_video(video, hash, pose, body, model_.progress);
+  start_job(deep ? "deep analysis..." : "analysing...", [this, deep, video = model_.project->source(),
+                                                         hash = model_.project->source_hash()](PoseEstimator& pose,
+                                                                                               BodyEstimator& body) {
+    return analyze_video(video, hash, pose, body, model_.progress, deep);
   });
 }
 

@@ -28,7 +28,7 @@ class AppController {
 
   void new_project(const std::filesystem::path& dir, const std::filesystem::path& video);
   void open_project(const std::filesystem::path& dir);
-  void start_analysis();  // worker thread; tick() stores the cache, then bakes
+  void start_analysis(bool deep = false);  // worker thread; tick() stores the cache, then bakes. deep: see analyze_video
   void add_subject_box(SubjectBox b);   // command; takes effect on start_box_tracking
   void clear_subject_boxes();           // command
   void start_box_tracking();  // worker: 2D + 3D on the drawn boxes, then selects them as the subject and bakes

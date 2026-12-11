@@ -1,5 +1,6 @@
 #include "project/analyze.h"
 
+#include "core/log.h"
 #include "media/shot_cuts.h"
 #include "media/video_decoder.h"
 #include "pose2d/subject_track.h"
@@ -12,7 +13,7 @@
 namespace chaos {
 
 Result<DetectionCache> analyze_video(const std::filesystem::path& video, const std::string& source_hash,
-                                     PoseEstimator& pose, BodyEstimator& body, Progress& progress) {
+                                     PoseEstimator& pose, BodyEstimator& body, Progress& progress, bool deep) {
   progress.fraction = 0;
   auto dec = VideoDecoder::open(video);
   if (!dec) return std::unexpected(dec.error());
@@ -20,35 +21,71 @@ Result<DetectionCache> analyze_video(const std::filesystem::path& video, const s
 
   DetectionCache cache{source_hash, {}, {}, {}};
   std::vector<std::array<float, kLumaBins>> hist;
+  auto lift = [&](FrameDetections& people, ImageView v) -> Result<void> {
+    for (Pose2D& p : people) {
+      if (!wants_3d(p.box_score, deep)) continue;
+      if (progress.cancel) return std::unexpected(make_error(Errc::cancelled, "analysis cancelled"));
+      auto b = body.estimate(v, p.box);
+      if (!b) return std::unexpected(b.error());
+      p.kp3d = b->kp;
+      p.has_3d = true;
+    }
+    return {};
+  };
+  // Frames after the last 3D keyframe `key`, kept until their bundle is settled.
+  struct Held {
+    std::vector<std::uint8_t> rgb;
+    int width, height;
+  };
+  std::vector<Held> held;
+  size_t key = 0, step = 1, lifted = 1;
+  auto settle = [&]() -> Result<void> {
+    const size_t end = key + held.size();
+    std::span<FrameDetections> inner(cache.frames.data() + key + 1, held.size() - 1);
+    const bool ok = bundle_ok(cache.frames[key], inner, cache.frames[end], deep);
+    for (size_t i = ok ? held.size() - 1 : 0; i < held.size(); ++i, ++lifted)
+      if (auto r = lift(cache.frames[key + 1 + i], {held[i].rgb.data(), held[i].width, held[i].height}); !r) return r;
+    if (ok) fill_bundle(cache.frames[key], inner, cache.frames[end]);
+    key = end;
+    held.clear();
+    step = next_bundle_step(step, ok);
+    return {};
+  };
   for (;;) {
     if (progress.cancel) return std::unexpected(make_error(Errc::cancelled, "analysis cancelled"));
     auto frame = (*dec)->next();
     if (!frame) return std::unexpected(frame.error());
     if (!*frame) break;
-    auto people = pose.detect((*frame)->view());
+    const ImageView v = (*frame)->view();
+    auto people = pose.detect(v);
     if (!people) return std::unexpected(people.error());
     // Upside-down people (hanging, flipping) are often found only on the turned image.
-    const ImageView v = (*frame)->view();
-    std::vector<std::uint8_t> turned(v.rgb, v.rgb + static_cast<size_t>(v.width) * v.height * 3);
-    for (size_t a = 0, b = turned.size() - 3; a < b; a += 3, b -= 3) std::swap_ranges(&turned[a], &turned[a] + 3, &turned[b]);
-    auto upside = pose.detect({turned.data(), v.width, v.height});
-    if (!upside) return std::unexpected(upside.error());
-    FrameDetections inverted;  // the turned pass also re-finds upright people, as partial duplicate boxes
-    for (const Pose2D& p : *upside)
-      if (Pose2D r = rotate180(p, v.width, v.height); upside_down(r)) inverted.push_back(r);
-    merge_detections(*people, inverted);
-    for (Pose2D& p : *people) {
-      if (progress.cancel) return std::unexpected(make_error(Errc::cancelled, "analysis cancelled"));
-      auto b = body.estimate((*frame)->view(), p.box);
-      if (!b) return std::unexpected(b.error());
-      p.kp3d = b->kp;
-      p.has_3d = true;
+    if (deep) {
+      std::vector<std::uint8_t> turned(v.rgb, v.rgb + static_cast<size_t>(v.width) * v.height * 3);
+      for (size_t a = 0, b = turned.size() - 3; a < b; a += 3, b -= 3) std::swap_ranges(&turned[a], &turned[a] + 3, &turned[b]);
+      auto upside = pose.detect({turned.data(), v.width, v.height});
+      if (!upside) return std::unexpected(upside.error());
+      FrameDetections inverted;  // the turned pass also re-finds upright people, as partial duplicate boxes
+      for (const Pose2D& p : *upside)
+        if (Pose2D r = rotate180(p, v.width, v.height); upside_down(r)) inverted.push_back(r);
+      merge_detections(*people, inverted);
     }
-    hist.push_back(luma_histogram((*frame)->view()));
+    hist.push_back(luma_histogram(v));
     cache.times.push_back((*frame)->time_s);
     cache.frames.push_back(std::move(*people));
+    if (cache.frames.size() == 1) {
+      if (auto r = lift(cache.frames[0], v); !r) return std::unexpected(r.error());
+    } else {
+      held.push_back({std::vector<std::uint8_t>(v.rgb, v.rgb + static_cast<size_t>(v.width) * v.height * 3), v.width, v.height});
+      if (held.size() == step)
+        if (auto r = settle(); !r) return std::unexpected(r.error());
+    }
     if (duration > 0) progress.fraction = static_cast<float>(std::min(0.99, (*frame)->time_s / duration));
   }
+  if (!held.empty())
+    if (auto r = settle(); !r) return std::unexpected(r.error());
+  log(LogLevel::info, "3D on " + std::to_string(cache.frames.empty() ? 0 : lifted) + " of " +
+                          std::to_string(cache.frames.size()) + " frames");
   cache.cuts = detect_cuts(hist);
   progress.fraction = 1.0f;
   return cache;
@@ -95,6 +132,61 @@ Result<ClipV0> bake_clip(const DetectionCache& cache, const SessionModel& sessio
               std::string(height, end) + "\nrate_hz=" + std::to_string(std::lround(anim.rate_hz)) + "\nsolver=phase2b\nbody=" +
               (session.full_body ? "full" : "visible") + "\n";
   return clip;
+}
+
+namespace {
+
+const Pose2D* match(const Pose2D& p, const FrameDetections& in) {
+  const Pose2D* best = nullptr;
+  float best_iou = 0.3f;
+  for (const Pose2D& q : in)
+    if (float v = iou(p.box, q.box); v > best_iou) best = &q, best_iou = v;
+  return best;
+}
+
+}  // namespace
+
+bool bundle_ok(const FrameDetections& key, std::span<const FrameDetections> inner, const FrameDetections& end, bool deep) {
+  auto counted = [deep](const FrameDetections& f) {
+    return std::count_if(f.begin(), f.end(), [deep](const Pose2D& p) { return wants_3d(p.box_score, deep); });
+  };
+  const auto people = counted(key);
+  if (counted(end) != people) return false;
+  for (size_t i = 0; i < inner.size(); ++i) {
+    if (counted(inner[i]) != people) return false;
+    const float u = static_cast<float>(i + 1) / static_cast<float>(inner.size() + 1);
+    for (const Pose2D& k : key) {
+      if (!wants_3d(k.box_score, deep)) continue;
+      const Pose2D* e = match(k, end);
+      const Pose2D* m = match(k, inner[i]);
+      if (!e || !m) return false;
+      float err = 0;  // worst joint: a mean would hide one flicking wrist
+      int n = 0;
+      for (int j = 0; j < kHalpeCount; ++j) {
+        if (k.kp[j].score < 0.3f || e->kp[j].score < 0.3f || m->kp[j].score < 0.3f) continue;
+        err = std::max(err, std::hypot(m->kp[j].x - (k.kp[j].x + (e->kp[j].x - k.kp[j].x) * u),
+                          m->kp[j].y - (k.kp[j].y + (e->kp[j].y - k.kp[j].y) * u)));
+        ++n;
+      }
+      if (n == 0 || err > kBundleTol * (m->box[3] - m->box[1])) return false;
+    }
+  }
+  return true;
+}
+
+void fill_bundle(const FrameDetections& key, std::span<FrameDetections> inner, const FrameDetections& end) {
+  for (size_t i = 0; i < inner.size(); ++i) {
+    const float u = static_cast<float>(i + 1) / static_cast<float>(inner.size() + 1);
+    for (Pose2D& m : inner[i]) {
+      const Pose2D* k = match(m, key);
+      const Pose2D* e = match(m, end);
+      if (!k || !e || !k->has_3d || !e->has_3d) continue;
+      for (int j = 0; j < kMhrKeypoints; ++j)
+        m.kp3d[j] = {k->kp3d[j].x + (e->kp3d[j].x - k->kp3d[j].x) * u, k->kp3d[j].y + (e->kp3d[j].y - k->kp3d[j].y) * u,
+                     k->kp3d[j].z + (e->kp3d[j].z - k->kp3d[j].z) * u};
+      m.has_3d = true;
+    }
+  }
 }
 
 Result<DetectionCache> track_boxes(const std::filesystem::path& video, const DetectionCache& cache,

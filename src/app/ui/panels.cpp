@@ -76,6 +76,9 @@ void Panels::project_panel(const AppModel& model, AppController& controller) {
   ImGui::Separator();
   if (!model.busy) {
     if (ImGui::Button("Analyse")) controller.start_analysis();
+    ImGui::SameLine();
+    if (ImGui::Button("Deep analysis")) controller.start_analysis(true);
+    ImGui::SetItemTooltip("Also searches upside-down people and runs 3D on weak boxes. About twice as slow.");
   } else {
     if (ImGui::Button("Cancel")) controller.cancel_analysis();
     ImGui::SameLine();

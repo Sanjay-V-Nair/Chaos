@@ -24,6 +24,9 @@ struct SubjectChoice {
 Result<std::vector<std::optional<Pose2D>>> track_subject(std::span<const FrameDetections> frames, SubjectChoice choice,
                                                          std::span<const int> cuts);
 
+// Intersection over union of two (x1, y1, x2, y2) boxes.
+float iou(const std::array<float, 4>& a, const std::array<float, 4>& b);
+
 // A detection made on the image turned 180° (width w, height h), mapped back to upright image coordinates.
 Pose2D rotate180(const Pose2D& p, int w, int h);
 

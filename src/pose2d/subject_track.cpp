@@ -5,9 +5,6 @@
 #include <string>
 
 namespace chaos {
-namespace {
-
-constexpr float kMinIou = 0.3f;
 
 float iou(const std::array<float, 4>& a, const std::array<float, 4>& b) {
   const float iw = std::max(0.0f, std::min(a[2], b[2]) - std::max(a[0], b[0]));
@@ -16,6 +13,10 @@ float iou(const std::array<float, 4>& a, const std::array<float, 4>& b) {
   const float uni = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter;
   return uni > 0 ? inter / uni : 0.0f;
 }
+
+namespace {
+
+constexpr float kMinIou = 0.3f;
 
 // MHR-70 body keypoints used for pose matching: nose, shoulders, elbows, wrists, hips, knees, ankles.
 constexpr std::array<int, 13> kBodyKp{0, 5, 6, 7, 8, 62, 41, 9, 10, 11, 12, 13, 14};

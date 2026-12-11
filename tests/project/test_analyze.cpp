@@ -161,3 +161,50 @@ TEST_CASE("track_boxes adds a drawn-box detection with 2D and 3D, replacing an e
   REQUIRE(twice.has_value());
   CHECK(twice->frames[0].size() == once->frames[0].size());
 }
+
+TEST_CASE("fast analysis skips 3D on weak boxes; deep analysis runs it on every box") {
+  CHECK(chaos::wants_3d(0.5f, false));
+  CHECK_FALSE(chaos::wants_3d(0.49f, false));
+  CHECK(chaos::wants_3d(0.31f, true));
+}
+
+TEST_CASE("deep analysis of an upright image finds the same person with 3D") {
+  auto est = cpu_estimator();
+  chaos::Progress progress;
+  auto fast = chaos::analyze_video(CHAOS_DEMO_IMAGE, "0123456789abcdef", *est, body_estimator(), progress);
+  auto deep = chaos::analyze_video(CHAOS_DEMO_IMAGE, "0123456789abcdef", *est, body_estimator(), progress, true);
+  REQUIRE(fast.has_value());
+  REQUIRE(deep.has_value());
+  REQUIRE(deep->frames[0].size() == fast->frames[0].size());  // turned pass adds no upright duplicates
+  for (const auto& p : deep->frames[0]) CHECK(p.has_3d);
+}
+
+TEST_CASE("bundle step doubles to 8 while bundles pass and falls back to 1") {
+  CHECK(chaos::next_bundle_step(1, true) == 2);
+  CHECK(chaos::next_bundle_step(4, true) == 8);
+  CHECK(chaos::next_bundle_step(8, true) == 8);
+  CHECK(chaos::next_bundle_step(8, false) == 1);
+}
+
+TEST_CASE("a bundle passes when the middle frames sit on the line between its ends") {
+  chaos::FrameDetections key{standing(300)}, end{standing(330)};
+  std::vector<chaos::FrameDetections> inner{{standing(310)}, {standing(320)}};
+  for (auto& f : inner) f[0].has_3d = false;
+  REQUIRE(chaos::bundle_ok(key, inner, end, false));
+  chaos::fill_bundle(key, inner, end);
+  CHECK(inner[0][0].has_3d);
+  CHECK(std::abs(inner[0][0].kp3d[0].x - standing(310).kp3d[0].x) < 1e-4f);  // linear in time
+}
+
+TEST_CASE("a bundle fails on a sudden move or a change in who is there") {
+  chaos::FrameDetections key{standing(300)}, end{standing(330)};
+  std::vector<chaos::FrameDetections> jump{{standing(310)}, {standing(320)}};
+  jump[1][0].kp[9].y += 40;  // a wrist flicks up 40 px against a 370 px body: 11%
+  CHECK_FALSE(chaos::bundle_ok(key, jump, end, false));
+  std::vector<chaos::FrameDetections> extra{{standing(310)}, {standing(320), standing(900)}};
+  CHECK_FALSE(chaos::bundle_ok(key, extra, end, false));
+  std::vector<chaos::FrameDetections> weak{{standing(310)}, {standing(320), standing(900)}};
+  weak[1][1].box_score = 0.35f;  // fast mode ignores weak boxes, deep mode counts them
+  CHECK(chaos::bundle_ok(key, weak, end, false));
+  CHECK_FALSE(chaos::bundle_ok(key, weak, end, true));
+}
