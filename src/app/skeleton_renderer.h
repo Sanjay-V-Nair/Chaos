@@ -25,6 +25,7 @@ inline constexpr std::uint32_t kLineGreen = rgba(80, 220, 120);
 inline constexpr std::uint32_t kLineAmber = rgba(240, 180, 40);
 inline constexpr std::uint32_t kLineRed = rgba(230, 60, 60);
 inline constexpr std::uint32_t kLineGrid = rgba(70, 70, 80);
+inline constexpr std::uint32_t kLineContact = rgba(60, 200, 230);  // planted foot
 
 // Bone lines (child→parent, coloured by the child's confidence: green ≥ 0.5, amber > 0, red 0),
 // then a 10×10 m ground grid at y = 0 with 1 m spacing.

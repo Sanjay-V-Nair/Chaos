@@ -3,6 +3,7 @@ add_executable(chaos_tests
   core/test_error.cpp
   core/test_file_io.cpp
   core/test_hash.cpp
+  core/test_math.cpp
   codec/test_container_write.cpp
   codec/test_container_read.cpp
   codec/test_clip_v0.cpp
@@ -14,21 +15,32 @@ if(CHAOS_MEDIA)
   target_sources(chaos_tests PRIVATE
     media/test_ffmpeg_build.cpp
     media/synth_video.cpp
-    media/test_video_decoder.cpp)
+    media/test_video_decoder.cpp
+    media/test_shot_cuts.cpp)
   target_sources(chaos_tests PRIVATE
     pose2d/test_preprocess.cpp
     pose2d/test_detections_io.cpp
     pose2d/test_subject_track.cpp
-    solve/test_naive_lift.cpp
+    solve/test_skeleton.cpp
+    solve/test_filter.cpp
+    solve/synthetic_motion.cpp
+    solve/test_learned_lift.cpp
+    solve/test_rotations.cpp
+    solve/test_contacts.cpp
+    solve/test_foot_lock.cpp
+    solve/test_solve_clip.cpp
     project/test_session.cpp
     project/test_project.cpp
     project/test_analyze.cpp
-    pose2d/test_pose_estimator.cpp)
-  target_link_libraries(chaos_tests PRIVATE chaos_media chaos_pose2d chaos_solve chaos_project chaos_project_analyze ffmpeg::avformat ffmpeg::avcodec ffmpeg::avutil)
+    pose2d/test_pose_estimator.cpp
+    body3d/test_gguf.cpp
+    body3d/test_body_estimator.cpp)
+  target_link_libraries(chaos_tests PRIVATE chaos_media chaos_pose2d chaos_solve chaos_project chaos_project_analyze chaos_body3d ffmpeg::avformat ffmpeg::avcodec ffmpeg::avutil)
   target_compile_definitions(chaos_tests PRIVATE
     CHAOS_YOLOX_ONNX="${CHAOS_YOLOX_ONNX}"
     CHAOS_RTMPOSE_ONNX="${CHAOS_RTMPOSE_ONNX}"
-    CHAOS_DEMO_IMAGE="${CHAOS_DEMO_IMAGE}")
+    CHAOS_DEMO_IMAGE="${CHAOS_DEMO_IMAGE}"
+    CHAOS_SAM3DB_DIR="${CHAOS_SAM3DB_DIR}")
 endif()
 
 if(TARGET chaos_app_lib)
@@ -45,7 +57,7 @@ if(TARGET chaos_app AND CHAOS_MEDIA)
   add_test(NAME bake_demo_clean COMMAND ${CMAKE_COMMAND} -E rm -rf ${_bake_dir} ${_bake_out})
   set_tests_properties(bake_demo_clean PROPERTIES FIXTURES_SETUP bake_demo)
   add_test(NAME bake_demo COMMAND chaos_app --bake ${CHAOS_DEMO_IMAGE} ${_bake_dir} ${_bake_out})
-  set_tests_properties(bake_demo PROPERTIES FIXTURES_REQUIRED bake_demo PASS_REGULAR_EXPRESSION "frames: 1 joints: 26")
+  set_tests_properties(bake_demo PROPERTIES FIXTURES_REQUIRED bake_demo PASS_REGULAR_EXPRESSION "frames: 1 joints: 22")
 endif()
 
 if(TARGET chaos_app)

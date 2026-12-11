@@ -71,30 +71,33 @@ Payloads are defined in later versions; this table fixes only names and critical
 
 ## v0 payloads (development only)
 
-Phase 1 stores joint positions. These payloads are not supported by any released reader; phase 3 replaces them with codec v1 and its own version number. All integers little-endian.
+Phase 2 stores a skeleton, a root track and local bone rotations. These payloads are not supported by any released reader; phase 3 replaces them with codec v1 and its own version number. Phase 1 files (SKEL layout 0, joint positions) fail with `unsupported_version`: re-bake them. All integers and floats little-endian.
 
 `SKEL` (critical):
 
 | Size | Field |
 |---|---|
-| 2 | u16 version = 0 |
-| 2 | u16 joint count J |
-| per joint | i16 parent (-1 = root), u8 name length, name bytes (UTF-8) |
+| 2 | u16 layout = 1 |
+| 2 | u16 bone count B |
+| per bone | u16 name length, name bytes (UTF-8), i16 parent (-1 = root), 3 × f32 bind offset from the parent, metres |
 
-Parents must form a forest: every parent is -1 or another joint, with no cycles.
+Every parent is -1 or an earlier bone (parents come before children), else `invalid_argument`. The Phase 2 solver writes 22 bones with Unity Humanoid names (Hips first); a root bone's offset is its bind-pose position.
 
 `SEGM` (critical):
 
 | Size | Field |
 |---|---|
-| 2 | u16 codec version = 0 |
-| 2 | u16 joint count (must equal SKEL's J) |
+| 2 | u16 codec version = 0 (raw floats) |
 | 4 | u32 frame count F |
-| 8·F | f64 frame times, seconds |
-| 12·F·J | f32 positions x, y, z per joint per frame, metres, Y up |
-| 4·F·J | f32 confidence per joint per frame (0 = filled or missing) |
+| 8 | f64 sample rate, Hz (> 0) |
+| 8 | f64 time of frame 0, seconds |
+| per frame | 3 × f32 root position (metres, Y up), then per bone 4 × f32 local rotation (w, x, y, z) + f32 confidence |
 
-`META` (ancillary): UTF-8 `key=value` lines.
+The payload is exactly 22 + F·(12 + 20·B) bytes. Every float is finite and every quaternion has |1 − ‖q‖| ≤ 0.001, else `invalid_argument`. Frame f is at start + f / rate.
+
+`CNTC` (ancillary): u32 frame count (must equal SEGM's F), then one byte per frame: bit 0 left foot planted, bit 1 right foot planted.
+
+`META` (ancillary): UTF-8 `key=value` lines. The Phase 2 bake writes `tool`, `source_hash`, `subject_height`, `rate_hz` and `solver=phase2`.
 
 ## Reference file
 

@@ -13,6 +13,7 @@ namespace chaos {
 struct PoseModelPaths {
   std::filesystem::path detector;  // YOLOX end2end.onnx
   std::filesystem::path pose;      // RTMPose Halpe-26 end2end.onnx
+  std::filesystem::path body;      // SAM 3D Body model folder (CHAOS_SAM3DB_DIR)
 };
 
 struct PoseOptions {
@@ -30,6 +31,8 @@ class PoseEstimator {
 
   // Every person with box score >= min_box_score, sorted by box score descending.
   Result<FrameDetections> detect(ImageView img);
+  // 2D keypoints for a given box (e.g. one the user drew); box_score is left 0.
+  Result<Pose2D> pose_in_box(ImageView img, const std::array<float, 4>& box);
   bool using_coreml() const { return coreml_; }
 
  private:

@@ -23,5 +23,6 @@ add_executable(chaos_app main.cpp bake_cli.cpp)
 target_link_libraries(chaos_app PRIVATE chaos_app_lib)
 target_compile_definitions(chaos_app PRIVATE
   CHAOS_YOLOX_ONNX="${CHAOS_YOLOX_ONNX}"
+  CHAOS_SAM3DB_DIR="${CHAOS_SAM3DB_DIR}"
   CHAOS_RTMPOSE_ONNX="${CHAOS_RTMPOSE_ONNX}")
 target_compile_options(chaos_app PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)

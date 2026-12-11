@@ -1,5 +1,8 @@
 #include "project/session.h"
 
+#include <algorithm>
+#include <charconv>
+
 #include <charconv>
 #include <string>
 
@@ -76,7 +79,101 @@ class ClearSubject : public Command {
   std::optional<SubjectChoice> old_;
 };
 
+class SetContact : public Command {
+ public:
+  SetContact(SessionModel& m, ContactOverride o) : m_(m), o_(o) {}
+  std::string_view name() const override { return "set_contact"; }
+  std::string params() const override {
+    return std::string(o_.foot == Foot::left ? "L " : "R ") + std::to_string(o_.first) + " " +
+           std::to_string(o_.last) + (o_.planted ? " 1" : " 0");
+  }
+  Result<void> apply() override {
+    if (o_.first > o_.last) return std::unexpected(make_error(Errc::invalid_argument, "set_contact: first > last"));
+    m_.contact_overrides.push_back(o_);
+    return {};
+  }
+  void revert() override { m_.contact_overrides.pop_back(); }
+
+ private:
+  SessionModel& m_;
+  ContactOverride o_;
+};
+
 }  // namespace
+
+class SetFullBody : public Command {
+ public:
+  SetFullBody(SessionModel& m, bool on) : m_(m), new_(on) {}
+  std::string_view name() const override { return "set_full_body"; }
+  std::string params() const override { return new_ ? "1" : "0"; }
+  Result<void> apply() override {
+    old_ = m_.full_body;
+    m_.full_body = new_;
+    return {};
+  }
+  void revert() override { m_.full_body = old_; }
+
+ private:
+  SessionModel& m_;
+  bool new_, old_ = false;
+};
+
+// Replaces the whole box list; old list kept for undo.
+class SetSubjectBoxes : public Command {
+ public:
+  SetSubjectBoxes(SessionModel& m, std::optional<SubjectBox> add) : m_(m), add_(add) {}
+  std::string_view name() const override { return add_ ? "add_subject_box" : "clear_subject_boxes"; }
+  std::string params() const override {
+    if (!add_) return {};
+    std::string out = std::to_string(add_->frame);
+    for (float v : add_->box) {
+      char buf[32];
+      auto [end, ec] = std::to_chars(buf, buf + sizeof buf, v);
+      out += ' ' + std::string(buf, end);
+    }
+    return out;
+  }
+  Result<void> apply() override {
+    old_ = m_.subject_boxes;
+    if (!add_) {
+      m_.subject_boxes.clear();
+      return {};
+    }
+    auto& v = m_.subject_boxes;
+    auto it = std::lower_bound(v.begin(), v.end(), add_->frame, [](const SubjectBox& b, std::uint32_t f) { return b.frame < f; });
+    if (it != v.end() && it->frame == add_->frame) *it = *add_;
+    else v.insert(it, *add_);
+    return {};
+  }
+  void revert() override { m_.subject_boxes = old_; }
+
+ private:
+  SessionModel& m_;
+  std::optional<SubjectBox> add_;
+  std::vector<SubjectBox> old_;
+};
+
+std::unique_ptr<Command> make_add_subject_box(SessionModel& m, SubjectBox b) { return std::make_unique<SetSubjectBoxes>(m, b); }
+std::unique_ptr<Command> make_clear_subject_boxes(SessionModel& m) {
+  return std::make_unique<SetSubjectBoxes>(m, std::nullopt);
+}
+
+std::optional<std::array<float, 4>> box_at(std::span<const SubjectBox> keys, std::uint32_t frame) {
+  if (keys.empty() || frame < keys.front().frame || frame > keys.back().frame) return std::nullopt;
+  size_t i = 0;
+  while (i + 1 < keys.size() && keys[i + 1].frame <= frame) ++i;
+  if (keys[i].frame == frame || i + 1 == keys.size()) return keys[i].box;
+  const float u = static_cast<float>(frame - keys[i].frame) / static_cast<float>(keys[i + 1].frame - keys[i].frame);
+  std::array<float, 4> out{};
+  for (int k = 0; k < 4; ++k) out[k] = keys[i].box[k] + (keys[i + 1].box[k] - keys[i].box[k]) * u;
+  return out;
+}
+
+std::unique_ptr<Command> make_set_full_body(SessionModel& m, bool on) { return std::make_unique<SetFullBody>(m, on); }
+
+std::unique_ptr<Command> make_set_contact(SessionModel& m, ContactOverride o) {
+  return std::make_unique<SetContact>(m, o);
+}
 
 std::unique_ptr<Command> make_clear_subject(SessionModel& m) { return std::make_unique<ClearSubject>(m); }
 
@@ -107,6 +204,41 @@ CommandRegistry make_session_registry(SessionModel& m) {
   reg.add("clear_subject", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
     if (!params.empty()) return bad("clear_subject", params);
     return make_clear_subject(m);
+  });
+  reg.add("set_contact", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
+    // "<L|R> <first> <last> <0|1>"
+    if (params.size() < 2 || (params[0] != 'L' && params[0] != 'R') || params[1] != ' ') return bad("set_contact", params);
+    const std::string_view rest = params.substr(2);
+    const size_t s1 = rest.find(' '), s2 = rest.rfind(' ');
+    ContactOverride o{params[0] == 'L' ? Foot::left : Foot::right, 0, 0, false};
+    const std::string_view flag = s2 == std::string_view::npos ? "" : rest.substr(s2 + 1);
+    if (s1 == std::string_view::npos || s1 == s2 || !parse_whole(rest.substr(0, s1), o.first) ||
+        !parse_whole(rest.substr(s1 + 1, s2 - s1 - 1), o.last) || (flag != "0" && flag != "1") || o.first > o.last)
+      return bad("set_contact", params);
+    o.planted = flag == "1";
+    return make_set_contact(m, o);
+  });
+  reg.add("add_subject_box", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
+    SubjectBox b{};
+    std::string_view rest = params;
+    auto next = [&rest]() {
+      const size_t sp = rest.find(' ');
+      const std::string_view tok = rest.substr(0, sp);
+      rest = sp == std::string_view::npos ? std::string_view{} : rest.substr(sp + 1);
+      return tok;
+    };
+    bool ok = parse_whole(next(), b.frame);
+    for (float& v : b.box) ok = ok && parse_whole(next(), v);
+    if (!ok || !rest.empty() || !(b.box[2] > b.box[0] && b.box[3] > b.box[1])) return bad("add_subject_box", params);
+    return make_add_subject_box(m, b);
+  });
+  reg.add("clear_subject_boxes", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
+    if (!params.empty()) return bad("clear_subject_boxes", params);
+    return make_clear_subject_boxes(m);
+  });
+  reg.add("set_full_body", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
+    if (params != "0" && params != "1") return bad("set_full_body", params);
+    return make_set_full_body(m, params == "1");
   });
   return reg;
 }

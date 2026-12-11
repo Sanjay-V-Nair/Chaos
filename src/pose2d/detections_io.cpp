@@ -9,9 +9,9 @@ namespace chaos {
 namespace {
 
 constexpr FourCC kDets = fourcc("DETS");
-constexpr std::uint16_t kVersion = 0;
+constexpr std::uint16_t kVersion = 1;  // 1: + has_3d, 70 3D keypoints per person, shot cuts
 constexpr size_t kHashLen = 16;
-constexpr size_t kPersonBytes = (4 + 1 + kHalpeCount * 3) * sizeof(float);
+constexpr size_t kPersonBytes = (4 + 1 + kHalpeCount * 3 + kMhrKeypoints * 3) * sizeof(float) + 1;
 
 std::unexpected<Error> fail(Errc code, std::string message) {
   return std::unexpected(make_error(code, "detection cache: " + std::move(message)));
@@ -38,8 +38,16 @@ std::vector<std::byte> encode_detections(const DetectionCache& cache) {
         w.put(k.y);
         w.put(k.score);
       }
+      w.put(static_cast<std::uint8_t>(p.has_3d));
+      for (const Vec3& k : p.kp3d) {
+        w.put(k.x);
+        w.put(k.y);
+        w.put(k.z);
+      }
     }
   }
+  w.put(static_cast<std::uint32_t>(cache.cuts.size()));
+  for (int c : cache.cuts) w.put(static_cast<std::uint32_t>(c));
   std::vector<std::byte> payload = w.take();
   std::array<ChunkIn, 1> chunks{{{kDets, kChunkCritical, payload}}};
   return write_container(chunks);
@@ -71,7 +79,17 @@ Result<DetectionCache> decode_detections(std::span<const std::byte> file) {
       for (float& b : p.box) b = r.get<float>();
       p.box_score = r.get<float>();
       for (Keypoint& k : p.kp) k = {r.get<float>(), r.get<float>(), r.get<float>()};
+      p.has_3d = r.get<std::uint8_t>() != 0;
+      for (Vec3& k : p.kp3d) k = {r.get<float>(), r.get<float>(), r.get<float>()};
     }
+  }
+  const std::uint32_t cuts = r.get<std::uint32_t>();
+  if (!r.has(std::uint64_t{cuts} * sizeof(std::uint32_t))) return fail(Errc::out_of_range, "cut count exceeds payload");
+  for (std::uint32_t i = 0; i < cuts; ++i) {
+    const std::uint32_t c = r.get<std::uint32_t>();
+    if (c == 0 || c >= frames || (!cache.cuts.empty() && static_cast<int>(c) <= cache.cuts.back()))
+      return fail(Errc::out_of_range, "cut index outside the clip or not ascending");
+    cache.cuts.push_back(static_cast<int>(c));
   }
   if (!r.ok()) return fail(Errc::out_of_range, "payload too short");
   return cache;

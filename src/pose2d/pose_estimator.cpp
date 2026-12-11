@@ -97,28 +97,41 @@ Result<FrameDetections> PoseEstimator::detect(ImageView img) {
     const size_t n = shape.size() == 3 ? static_cast<size_t>(shape[1]) : 0;
     const float* dets = det_out[0].GetTensorData<float>();
 
-    const char* pose_out_names[] = {"simcc_x", "simcc_y"};
     for (size_t i = 0; i < n; ++i) {
       const float* d = dets + i * 5;
       if (element(det_out[1], i) != 0 || d[4] < opt_.min_box_score) continue;  // label 0 = person
-      Pose2D p{};
-      p.box = {d[0] / lb.ratio, d[1] / lb.ratio, d[2] / lb.ratio, d[3] / lb.ratio};
-      p.box_score = d[4];
-
-      const CropBox box = crop_box(p.box);
-      std::vector<float> crop = affine_crop_rgb(img, box);
-      Ort::Value pose_in = tensor(m.mem, crop, {1, 3, kPoseHeight, kPoseWidth});
-      auto pose_out = m.pose->Run(Ort::RunOptions{nullptr}, in_name, &pose_in, 1, pose_out_names, 2);
-      std::span<const float> sx(pose_out[0].GetTensorData<float>(), static_cast<size_t>(kHalpeCount) * kSimccX);
-      std::span<const float> sy(pose_out[1].GetTensorData<float>(), static_cast<size_t>(kHalpeCount) * kSimccY);
-      p.kp = decode_simcc(sx, sy, box);
-      out.push_back(p);
+      auto p = pose_in_box(img, {d[0] / lb.ratio, d[1] / lb.ratio, d[2] / lb.ratio, d[3] / lb.ratio});
+      if (!p) return std::unexpected(p.error());
+      p->box_score = d[4];
+      out.push_back(*p);
     }
   } catch (const std::exception& e) {
     return ort_fail("pose inference failed", e);
   }
   std::stable_sort(out.begin(), out.end(), [](const Pose2D& a, const Pose2D& b) { return a.box_score > b.box_score; });
   return out;
+}
+
+Result<Pose2D> PoseEstimator::pose_in_box(ImageView img, const std::array<float, 4>& b) {
+  if (!img.rgb || img.width <= 0 || img.height <= 0)
+    return std::unexpected(make_error(Errc::invalid_argument, "empty image"));
+  Pose2D p{};
+  p.box = b;
+  try {
+    Impl& m = *impl_;
+    const char* in_name[] = {"input"};
+    const char* pose_out_names[] = {"simcc_x", "simcc_y"};
+    const CropBox box = crop_box(p.box);
+    std::vector<float> crop = affine_crop_rgb(img, box);
+    Ort::Value pose_in = tensor(m.mem, crop, {1, 3, kPoseHeight, kPoseWidth});
+    auto pose_out = m.pose->Run(Ort::RunOptions{nullptr}, in_name, &pose_in, 1, pose_out_names, 2);
+    std::span<const float> sx(pose_out[0].GetTensorData<float>(), static_cast<size_t>(kHalpeCount) * kSimccX);
+    std::span<const float> sy(pose_out[1].GetTensorData<float>(), static_cast<size_t>(kHalpeCount) * kSimccY);
+    p.kp = decode_simcc(sx, sy, box);
+  } catch (const std::exception& e) {
+    return ort_fail("pose inference failed", e);
+  }
+  return p;
 }
 
 }  // namespace chaos

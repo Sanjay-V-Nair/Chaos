@@ -4,13 +4,19 @@
 #include "project/session.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace chaos {
 
-std::size_t frame_at(std::span<const double> times, double t) {
-  const auto it = std::upper_bound(times.begin(), times.end(), t);
-  return it == times.begin() ? 0 : static_cast<std::size_t>(it - times.begin() - 1);
+std::size_t frame_at(const ClipV0& clip, double t) {
+  if (clip.frames() == 0) return 0;
+  const double f = std::floor((t - clip.start_s) * clip.rate_hz + 1e-6);
+  return static_cast<std::size_t>(std::clamp(f, 0.0, static_cast<double>(clip.frames() - 1)));
+}
+
+double clip_end_s(const ClipV0& clip) {
+  return clip.frames() == 0 ? clip.start_s : clip.start_s + static_cast<double>(clip.frames() - 1) / clip.rate_hz;
 }
 
 AppController::AppController(AppModel& model, PoseModelPaths models) : model_(model), models_(std::move(models)) {}
@@ -36,6 +42,8 @@ void AppController::new_project(const std::filesystem::path& dir, const std::fil
   model_.project = std::move(*p);
   model_.clip.reset();
   model_.playback = {};
+  model_.still.reset();
+  still_decoder_.reset();
   model_.status = "project created: press Analyse";
 }
 
@@ -46,6 +54,8 @@ void AppController::open_project(const std::filesystem::path& dir) {
   model_.project = std::move(*p);
   model_.clip.reset();
   model_.playback = {};
+  model_.still.reset();
+  still_decoder_.reset();
   if (!model_.project->detections()) {
     model_.status = model_.project->detections_stale() ? "source changed: press Analyse" : "no analysis yet: press Analyse";
     return;
@@ -54,7 +64,7 @@ void AppController::open_project(const std::filesystem::path& dir) {
   rebake();
 }
 
-void AppController::start_analysis() {
+void AppController::start_job(std::string status, Job job) {
   if (refuse_if_busy()) return;
   if (!model_.project) {
     model_.status = "open or create a project first";
@@ -64,18 +74,87 @@ void AppController::start_analysis() {
   model_.progress.fraction = 0;
   model_.progress.cancel = false;
   model_.busy = true;
-  model_.status = "analysing...";
-  // The worker gets copies: the project may not be touched off the main thread.
-  worker_ = std::thread([this, video = model_.project->source(), hash = model_.project->source_hash()] {
+  model_.status = std::move(status);
+  worker_ = std::thread([this, job = std::move(job)] {
     auto run = [&]() -> Result<DetectionCache> {
       auto pose = PoseEstimator::create(models_);
       if (!pose) return std::unexpected(pose.error());
-      return analyze_video(video, hash, **pose, model_.progress);
+      auto body = BodyEstimator::create(models_.body);
+      if (!body) return std::unexpected(body.error());
+      return job(**pose, **body);
     };
     auto result = guarded(run);
     std::lock_guard lock(slot_mutex_);
     slot_ = std::move(result);
   });
+}
+
+void AppController::start_analysis() {
+  if (!model_.project) return start_job("", {});  // reports "open or create a project first"
+  box_job_ = false;
+  // The worker gets copies: the project may not be touched off the main thread.
+  start_job("analysing...", [this, video = model_.project->source(), hash = model_.project->source_hash()](
+                                PoseEstimator& pose, BodyEstimator& body) {
+    return analyze_video(video, hash, pose, body, model_.progress);
+  });
+}
+
+void AppController::start_box_tracking() {
+  if (!model_.project || !model_.project->detections()) {
+    model_.status = "analyse the video first";
+    return;
+  }
+  if (model_.project->session().subject_boxes.empty()) {
+    model_.status = "draw a box around the subject first";
+    return;
+  }
+  box_job_ = true;
+  start_job("tracking boxes...", [this, video = model_.project->source(), cache = *model_.project->detections(),
+                                  keys = model_.project->session().subject_boxes](PoseEstimator& pose, BodyEstimator& body) {
+    return track_boxes(video, cache, keys, pose, body, model_.progress);
+  });
+}
+
+void AppController::add_subject_box(SubjectBox b) {
+  if (!model_.project || refuse_if_busy()) return;
+  after_command(model_.project->commands().execute(make_add_subject_box(model_.project->session(), b)));
+}
+
+void AppController::clear_subject_boxes() {
+  if (!model_.project || refuse_if_busy()) return;
+  after_command(model_.project->commands().execute(make_clear_subject_boxes(model_.project->session())));
+}
+
+void AppController::show_frame(std::uint32_t frame) {
+  if (!model_.project || (model_.still && model_.still->frame == frame)) return;
+  // shortcut: decodes forward from the start (or the last shown frame); slow to jump around long clips, add
+  // seeking when clips get long.
+  if (!still_decoder_ || frame < still_next_) {
+    auto dec = VideoDecoder::open(model_.project->source());
+    if (!dec) return report(dec.error());
+    still_decoder_ = std::move(*dec);
+    still_next_ = 0;
+  }
+  for (;;) {
+    auto f = still_decoder_->next();
+    if (!f) return report(f.error());
+    if (!*f) return;  // past the end
+    if (still_next_++ < frame) continue;
+    const float scale = std::min({1.0f, static_cast<float>(VideoStill::kMaxSide) / static_cast<float>((*f)->width),
+                                  static_cast<float>(VideoStill::kMaxSide) / static_cast<float>((*f)->height)});
+    VideoStill st{++still_id_, frame, std::max(1, static_cast<int>((*f)->width * scale)), std::max(1, static_cast<int>((*f)->height * scale)), scale, {}};
+    st.rgba.resize(static_cast<size_t>(st.width) * st.height * 4);
+    for (int y = 0; y < st.height; ++y)
+      for (int x = 0; x < st.width; ++x) {
+        const int sx = std::min((*f)->width - 1, static_cast<int>(x / scale));
+        const int sy = std::min((*f)->height - 1, static_cast<int>(y / scale));
+        const std::uint8_t* src = &(*f)->rgb[(static_cast<size_t>(sy) * (*f)->width + sx) * 3];
+        std::uint8_t* dst = &st.rgba[(static_cast<size_t>(y) * st.width + x) * 4];
+        dst[0] = src[0], dst[1] = src[1], dst[2] = src[2], dst[3] = 255;
+      }
+    model_.still = std::move(st);
+    return;
+  }
 }
 
 void AppController::cancel_analysis() {
@@ -86,6 +165,12 @@ void AppController::apply_analysis(Result<DetectionCache> result) {
   model_.busy = false;
   if (!result) return report(result.error());
   if (auto r = model_.project->store_detections(*result); !r) return report(r.error());
+  if (box_job_) {
+    const SubjectChoice first{model_.project->session().subject_boxes.front().frame, 0};
+    after_command(model_.project->commands().execute(make_select_subject(model_.project->session(), first)));
+    if (model_.status == "saved") model_.status = "boxes tracked";
+    return;
+  }
   model_.status = "analysis done";
   if (model_.project->session().subject) {
     // The old (frame, index) points into the replaced detections: it may now name someone else.
@@ -104,6 +189,7 @@ void AppController::rebake() {
     return report(clip.error());
   }
   model_.clip = std::move(*clip);
+  if (auto w = still_subject_warning(*model_.project->detections(), model_.project->session()); !w.empty()) model_.status = w;
 }
 
 void AppController::after_command(const Result<void>& r) {
@@ -121,6 +207,11 @@ void AppController::select_subject(SubjectChoice c) {
 void AppController::set_subject_height(float metres) {
   if (!model_.project || refuse_if_busy()) return;
   after_command(model_.project->commands().execute(make_set_subject_height(model_.project->session(), metres)));
+}
+
+void AppController::set_contact(ContactOverride o) {
+  if (!model_.project || refuse_if_busy()) return;
+  after_command(model_.project->commands().execute(make_set_contact(model_.project->session(), o)));
 }
 
 void AppController::undo() {
@@ -159,10 +250,10 @@ void AppController::open_chaos(const std::filesystem::path& file) {
 
 void AppController::advance_playback(double dt_s) {
   Playback& pb = model_.playback;
-  if (!pb.playing || !model_.clip || model_.clip->times.empty()) return;
-  const double end = model_.clip->times.back();
+  if (!pb.playing || !model_.clip || model_.clip->frames() == 0) return;
+  const double end = clip_end_s(*model_.clip);
   pb.time_s += dt_s * pb.speed;
-  if (pb.time_s > end) pb.time_s = end > 0 ? 0 : end;  // loop
+  if (pb.time_s > end) pb.time_s = model_.clip->start_s;  // loop
 }
 
 void AppController::tick(double dt_s) {

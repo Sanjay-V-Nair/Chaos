@@ -1,7 +1,7 @@
 # Chaos Engine — Design
 
 Date: 2026-12-08
-Status: draft, awaiting approval
+Status: approved 2026-12-08; amended 2026-12-11 (learned 3D body, phase 2b; turned-frame detection, visible-only bodies, drawn subject boxes)
 Research: `reports/No ML motion capture pipeline.md` (+ notes in `research_notes/`)
 Visual explainer: https://claude.ai/artifact/FCfwpj1ZbUxSTTv1xSAzzr
 
@@ -18,10 +18,10 @@ The Unity side is a **separate project** (the "Unity-Reverse-Chaos" plugin, desi
 
 ## 2. Goals
 
-1. Input: a video clip (static camera in v1) or a set of still images (key poses).
+1. Input: a video clip or a set of still images (key poses). Film-style clips work: camera cuts, a moving camera, unusual poses (inverted, airborne), several people, motion blur and partial occlusion. A static camera still gives the best root motion.
 2. Optional input: an FBX file containing a character's skeleton rig.
 3. Output: a `.chaos` file with at most 0.01 cm object-space error from the solved motion. The error target is hard; the size of about 2–3 KB per second for a ~50-bone humanoid at 30 fps is an expected result, not a limit.
-4. Every stage after 2D joint detection is a deterministic algorithm: the same input and settings produce byte-identical output **on the same machine and build** (cross-platform bit-equality is not required). 2D detections are cached in the project as an input, so replaying the command log never re-runs the network.
+4. Every stage after the learned vision stage (detection, 2D joints, per-frame 3D body) is a deterministic algorithm: the same input and settings produce byte-identical output **on the same machine and build** (cross-platform bit-equality is not required). All network outputs are cached in the project as an input, so replaying the command log never re-runs a network.
 5. A similarity solver scores how well the solved motion matches the input, and minimizes that difference with algorithms only.
 6. An optional in-app "Director" agent turns short user feedback into a detailed, task-split plan of engine commands and runs it.
 7. Every failure has one defined, graceful outcome. No crash on bad input.
@@ -30,8 +30,8 @@ The Unity side is a **separate project** (the "Unity-Reverse-Chaos" plugin, desi
 ## 3. Non-goals
 
 - No Unity code, Unity dependency or Unity-specific data in this engine.
-- No moving-camera clips in v1 (no SLAM). They are detected and flagged as unsupported.
-- No multi-person clips in v1. The user picks one subject.
+- No camera solving (SLAM) in v1. With a moving camera the body pose is correct, but root motion is relative to the camera and is flagged as approximate.
+- One subject per solve. With several people the user picks one; the tracker follows it.
 - No facial animation capture in v1.
 - No cloud processing. Everything except the optional Director runs offline.
 
@@ -40,15 +40,15 @@ The Unity side is a **separate project** (the "Unity-Reverse-Chaos" plugin, desi
 - AI inside the data path: an LLM or agent that writes joint data or `.chaos` bytes.
 - Output that changes between runs on the same input.
 - A `.chaos` that plays wrong on a character because proportions were silently ignored.
-- Shipping any component whose licence forbids commercial use (SMPL, GVHMR, Sapiens v1).
+- Shipping commercially with a component whose licence forbids it. The learned 3D body model (SAM 3D Body, SAM Licence) is accepted for non-commercial use; the owner decided on 2026-12-11 not to commercialise for now. Re-check before any commercial release.
 - A file format that breaks old files when a new version ships.
 
 ## 5. Constraints
 
 - **Platform:** macOS on Apple M4 Pro first; code stays portable to Windows and Linux.
 - **Toolchain on the machine:** Apple clang 21, CMake, Vulkan 1.4 via MoltenVK, glslc. FFmpeg is not installed yet.
-- **AI rule:** trained vision models may run offline inside the engine (the 2D keypoint network). LLM / AI agents may only drive the workflow (Director), never produce animation data. The similarity solver uses no learned model.
-- **Licences:** permissive only (MIT, BSD, Apache, zlib, MPL2). FFmpeg built LGPL-only and linked dynamically.
+- **AI rule (changed 2026-12-11):** trained vision models may run offline inside the engine: the person detector, the 2D keypoint network and the per-frame 3D body network (SAM 3D Body). Their outputs are cached measurements. Everything after them (cleanup, temporal filtering, bone lengths, rotations, contacts, foot lock, codec) stays deterministic code. LLM / AI agents may only drive the workflow (Director), never produce animation data. No agent is required to run the engine. The similarity solver uses no learned model.
+- **Licences:** code dependencies permissive only (MIT, BSD, Apache, zlib, MPL2). FFmpeg built LGPL-only and linked dynamically. Model weights: SAM 3D Body under the SAM Licence, non-commercial use accepted by the owner (see §4).
 - **Open legal questions** (do not block building, block shipping): commercial status of COCO-trained RTMPose weights; copyright and likeness of online source clips.
 
 ## 6. Approaches considered (build order)
@@ -66,22 +66,25 @@ The finished engine is the same in all three; the order decides what works first
 ## 7. Architecture
 
 ```
- inputs            learned        algorithmic (deterministic)                      output
- ───────           ───────        ──────────────────────────────────────────       ──────
- clip.mp4 ─► Decode ─► 2D joints ─► Reject/Fill ─► Filter ─► 3D lift ─► Bone lengths
- images  ─┘           (RTMPose)                                         │
- rig.fbx ─► FBX import ─► Bone map ──────────────────────┐              ▼
-                                                         ▼          Rotations
-                                              Similarity solver ◄──── │
-                                              (score + optimize)      ▼
-                                                         │         Contacts + foot lock
-                                                         ▼              │
-                                                     Encoder ◄──────────┘
+ inputs            learned (offline, cached)          algorithmic (deterministic)                       output
+ ───────           ─────────────────────────          ─────────────────────────────────────────         ──────
+ clip.mp4 ─► Decode ─► Shot cuts ─► Person boxes ─► 3D body per frame ─► Track subject ─► Fill/Filter per shot
+ images  ─┘           (algorithmic)  (YOLOX)        (SAM 3D Body; RTMPose        │
+                                                     2D kept for scoring)         ▼
+ rig.fbx ─► FBX import ─► Bone map ──────────────────────┐                Bone lengths ─► Rotations
+                                                         ▼                                    │
+                                              Similarity solver ◄─────────────────────────────┤
+                                              (score + optimize)                              ▼
+                                                         │                         Contacts + foot lock
+                                                         ▼                                    │
+                                                     Encoder ◄────────────────────────────────┘
                                                          │
                                                      clip.chaos
 
  Director (optional) ─► Command system ─► drives any stage above ─► Command log (replayable)
 ```
+
+The learned 3D body network replaced the Taylor lift on 2026-12-11 (phase 2b). Reason: the geometric lift needs a static, level camera and an upright subject; real reference clips (film shots with cuts, low angles, an inverted subject, blur and occluders) broke it. The network gives a camera-space 3D pose per frame; the deterministic chain after it turns those noisy per-frame poses into clean, temporally stable, game-ready rotations.
 
 ### 7.1 Modules
 
@@ -92,6 +95,7 @@ Each module is a static library with one clear job and no knowledge of the UI.
 | `core` | Error type, logging, math types, arena allocator, file I/O (atomic write, mmap) | std, Eigen |
 | `media` | Decode video to frames with exact timestamps; load images | FFmpeg (LGPL, dynamic), stb_image |
 | `pose2d` | Person detection + 2D keypoints with confidence | ONNX Runtime + CoreML EP, RTMPose/RTMW ONNX |
+| `body3d` | Per-frame 3D body (SAM 3D Body): crop, backbone + decoder (ONNX), MHR + camera heads, MHR skeleton FK and skinning to 70 keypoints in camera space | ONNX Runtime, SAM 3D Body ONNX export |
 | `rig` | Skeleton model, FK, FBX import, bone mapping | ufbx (MIT) |
 | `solve` | Cleanup chain, 3D lift, rotations, contacts, IK, similarity solver | Eigen, Ceres |
 | `keypose` | Image key poses, spring dynamics, props and events | — |
@@ -119,7 +123,7 @@ Dependency direction: `app` → everything; `director` → `command`; `command` 
 
 ## 7.4 Project file
 
-A project folder holds: source references (path + content hash), cached 2D detections, the command log, rig mappings, settings, and exported `.chaos` files. Re-opening a project never re-runs inference unless the user asks.
+A project folder holds: source references (path + content hash), cached network outputs (boxes, 2D joints, 3D body, shot cuts), the command log, rig mappings, settings, and exported `.chaos` files. Re-opening a project never re-runs inference unless the user asks.
 
 ## 8. Pipeline stages
 
@@ -128,23 +132,38 @@ A project folder holds: source references (path + content hash), cached 2D detec
 - Corrupt packets become logged gaps, not failures.
 - Images: each image is one frame with no timestamp; timing comes from the user.
 
-### 8.2 2D joints (`pose2d`)
-- RTMPose for body, RTMW (133 points) when hands are needed. Use the 26-point set at minimum: feet points are needed for contacts.
-- Output per frame: joint x, y, confidence.
-- The model sits behind one interface; it can be swapped without touching later stages.
+### 8.2 Shot cuts (`media`)
+- Per decoded frame, a 64-bin luma histogram. A cut is a frame whose histogram distance to the previous frame is far above the clip's median distance (fixed ratio and floor). Cuts are cached with the detections.
+- Each shot is solved as its own segment: filters, continuity guards and contacts never cross a cut. Root position restarts at the cut; orientation stays continuous through the subject's own heading.
 
-### 8.3 Cleanup chain (`solve`), in this order
-1. Reject joints with low confidence or broken bone length; fill gaps (spline for short gaps, rigid-body fill from 3 neighbours for long ones).
-2. Filter: One Euro for preview; zero-lag 2nd-order Butterworth ~6 Hz for the bake (design cutoff corrected by 0.802). Per-region cutoffs; hands and feet higher.
-3. 3D lift: Taylor's method (known bone lengths, scaled orthography). Each bone has a toward/away sign; signs are chosen by a shortest-path search over frames (§9.3).
-4. Bone lengths: median per bone over the clip; rebuild root-to-tip.
-5. Rotations: swing from bone direction, twist from a third point (limb plane, hip/shoulder line), swing-twist decomposition, per-axis joint limits. Carry the previous twist when a limb straightens.
-6. Root motion: hip displacement plus planted-foot pinning.
-7. Contacts: ankle/toe speed and height thresholds with hysteresis and minimum duration; user-editable.
-8. Foot lock: analytic two-bone IK with pole from the tracked knee, blended at contact edges.
+### 8.3 Vision (`pose2d`, `body3d`), learned
+- YOLOX person boxes, every person, every frame. The detector runs twice per frame, on the image and on the image turned 180°; a turned-pass person whose head is below the hips is mapped back and merged (IoU > 0.5 with an upright box keeps the higher score). Reason: detectors trained on upright people miss hanging and flipping performers.
+- Drawn subject boxes: the user can draw the subject's box on one or more frames in the Video view (`add_subject_box`). Boxes are linearly interpolated between keys; 2D keypoints and SAM 3D Body run on each interpolated box and the result becomes the subject (box score 2.0, first in its frame). This covers performers the detector never finds (cropped heads, dark armour).
+- SAM 3D Body on every box (no box-score gate since 2026-12-11; weak boxes were often the performer): 512×512 crop (1.25 padding, fixed 0.75 aspect), DINOv3 backbone + promptable decoder (ONNX), MHR and camera heads, MHR skeleton FK + skinning to the 70 MHR keypoints, in camera space (x right, y down, z away, metres) with the predicted camera translation. Focal length from file metadata, else the image diagonal.
+- RTMPose Halpe-26 2D stays for the 2D score timeline and reprojection checks.
+- Output per person per frame: 70 keypoints in 3D + 2D, box, scores. Everything is cached in the project (`detections.bin`); replay never re-runs a network.
+- The models sit behind one interface each; either can be swapped without touching later stages.
+
+### 8.3.1 Visible-only bodies (default) and full body (opt-in)
+- Default (`set_full_body 0`): a bone moves only while its joint and its child's joint are seen in the image (2D score ≥ 0.3, short runs under 1/4 s ignored). Elsewhere it blends to the rest pose over 3 frames with confidence 0. A foot plants only while its ankle and toes are seen; user "Plant" overrides still apply. Clips framed from the waist up give an upper-body animation, not guessed legs.
+- Full body (`set_full_body 1`): unseen parts keep the network's guess, for full-body humanoid retargets.
+- The baked file records `body=visible|full` in its meta.
+- Warning: when the subject's box centre moves less than a quarter of its height over the clip (image space: depth noise moves a statue's 3D root by metres) while other people are present, the app warns that the pick is probably a bystander.
+
+### 8.4 Cleanup chain (`solve`), in this order
+1. Track the subject across frames (box overlap + 3D pose distance); the user picks when ambiguous.
+2. Map the 70 MHR keypoints to the canonical joints (Halpe-26 layout: neck, hip centre and head top derived).
+3. Camera to world: x right, y up, z toward the camera; up is the camera's up unless a floor plane is found from planted feet, which then defines up.
+4. Reject outliers (bone-length jump, per-frame 3D speed above a body-part limit); fill gaps (spline for short gaps, carry for long ones); resample to a uniform rate. Per shot.
+5. Filter: zero-lag 2nd-order Butterworth ~6 Hz on 3D positions (design cutoff corrected by 0.802). Hands and feet higher. Per shot.
+6. Bone lengths: median per bone over the clip, rescaled to the subject height; rebuild root-to-tip.
+7. Rotations: swing from bone direction, twist from a third point (limb plane, hip/shoulder line), swing-twist decomposition, per-axis joint limits. Carry the previous twist when a limb straightens.
+8. Root motion: hip displacement plus planted-foot pinning.
+9. Contacts: ankle/toe speed and height thresholds with hysteresis and minimum duration; user-editable.
+10. Foot lock: analytic two-bone IK with pole from the tracked knee, blended at contact edges.
 
 ### 8.4 Key poses from images (`keypose`)
-- Each image → 2D joints → Taylor lift → one key pose. Bone lengths come from the FBX rig if given, else from the anthropometric table scaled by subject height (a few stills are too few for a median). The user sets the time between key poses.
+- Each image → SAM 3D Body → one key pose. Bone lengths come from the FBX rig if given, else from the anthropometric table scaled by subject height (a few stills are too few for a median). The user sets the time between key poses.
 - In-betweens come from second-order dynamics: `k1 = ζ/(πf)`, `k2 = 1/(2πf)²`, `k3 = rζ/(2πf)`, semi-implicit Euler, k2 clamped for stability with large dt.
 - Key poses carry hand and chest rotations, finger presets (grip, open, point, fist, relaxed), face presets by id, and timeline events (prop detach/attach, VFX, SFX).
 - Props (e.g. a bat) follow an analytic arc with spin between detach and attach events.
@@ -172,10 +191,9 @@ A project folder holds: source references (path + content hash), cached 2D detec
 5. **Repeat** until the improvement is below a threshold or an iteration cap is hit. Fixed caps and fixed ordering keep it deterministic.
 
 Supporting algorithms:
-- **Depth-sign choice:** per frame, each candidate pose is a node; the cost between frames is joint-velocity change plus joint-limit violation. The shortest path through all frames (Viterbi / Dijkstra on a layered graph) picks the sign set. Candidates are pruned (beam) so the 2ⁿ explosion never happens.
 - **Time alignment:** dynamic time warping is used only where timing is not frame-locked: key-pose sequences scored against a reference clip, and comparing two takes. A video solve is frame-locked and skips it.
 - **Scope of one solve:** Levenberg-Marquardt runs over a sliding window of 30 frames with 10 frames overlap, so memory stays bounded; windows run in order, frames inside a window in parallel.
-- **Camera:** weak perspective for the Taylor lift; for reprojection scoring, a pinhole camera with focal length from file metadata if present, else from an assumed 60° horizontal field of view, then refined once per clip by the solver.
+- **Camera:** for reprojection scoring, a pinhole camera with focal length from file metadata if present, else from an assumed 60° horizontal field of view, then refined once per clip by the solver.
 
 Similarity measures (each shown in the UI):
 - Joint angle difference: quaternion geodesic angle.
@@ -260,8 +278,9 @@ All module boundaries return `std::expected<T, chaos::Error>`. No exceptions cro
 |---|---|
 | Unsupported or unreadable file | Error shown before any processing |
 | Corrupt video packet | Logged gap, filled later, processing continues |
-| No person / several people | Stop and ask the user to pick the subject |
-| Panning camera detected | Flag unsupported (v1); no silent bad output |
+| No person / several people | Stop and ask the user to pick the subject: click a box in the Video view on any frame, or draw one |
+| Moving camera detected | Body pose solved; root motion flagged approximate |
+| Camera cut | Shots solved as separate segments |
 | Low-confidence joints | Masked, filled, marked on the score timeline |
 | FBX with no skeleton or bad scale | Clear error naming the problem |
 | Bone map ambiguous | Ask the user to confirm |
@@ -295,6 +314,7 @@ All module boundaries return `std::expected<T, chaos::Error>`. No exceptions cro
 | 0 Foundations | CMake/vcpkg, `core`, command system, frozen container, test + fuzz harness, Vulkan + ImGui window | App opens on MoltenVK; tests pass |
 | 1 Vertical slice | Decode, RTMPose, naive lift, `.chaos` v0, viewport playback, project file | A 10 s static clip plays as a skeleton and round-trips |
 | 2 3D and cleanup | Full cleanup chain, Taylor lift with shortest-path signs, rotations, contacts, foot lock | Feet planted; stable angles on the evaluation set |
+| 2b Learned 3D | Shot cuts, SAM 3D Body per frame (`body3d`), detections cache v2, 3D cleanup chain; Taylor lift removed | BlackWidowTrim.mov and test.mp4: no flips, feet planted, upright landing pose |
 | 3 Codec | Codec v1, ACL comparison, reader fuzzing | 0.01 cm met on CMU and own clips |
 | 4 Rig and similarity | FBX import, bone mapping, similarity solver, score timeline, auto-tune, `RIGS` | Own FBX rig plays the solved clip; scores shown |
 | 5 Editor and key poses | Timeline, KLT-assisted correction, key poses, springs, props, events | Five-pose entry sequence built from images |
@@ -305,11 +325,12 @@ All module boundaries return `std::expected<T, chaos::Error>`. No exceptions cro
 - Build order B (vertical slice), since no order was picked.
 - ufbx over the Autodesk FBX SDK.
 - `RIGS` as one ancillary chunk for option C.
-- Static-camera, single-person scope for v1.
+- Single-subject solves; moving camera solves body pose with approximate root motion (changed 2026-12-11).
+- Learned per-frame 3D body (SAM 3D Body) replaces the Taylor lift (owner decision 2026-12-11).
 - Director off by default; plan approval on by default.
 - Raw float `SEGM` in v0, real codec in phase 3.
 - 52-bone canonical skeleton, Unity Humanoid naming, right-handed Y-up metres.
-- Determinism per machine and build only; 2D detections cached as project input.
+- Determinism per machine and build only; all network outputs cached as project input.
 - Scale from rig, else user-entered height (default 1.75 m).
 - Solver over 30-frame sliding windows; DTW only for non-frame-locked comparisons.
 - Codec v0 not supported after phase 3; every later version supported forever.

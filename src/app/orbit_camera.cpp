@@ -8,14 +8,6 @@ namespace {
 
 constexpr float kNear = 0.05f, kFar = 100.f;
 
-Vec3 sub(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-Vec3 cross(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
-Vec3 normalize(Vec3 v) {
-  const float n = std::sqrt(dot(v, v));
-  return {v.x / n, v.y / n, v.z / n};
-}
-
 Mat4 mul(const Mat4& a, const Mat4& b) {
   Mat4 r{};
   for (int c = 0; c < 4; ++c)
@@ -25,7 +17,7 @@ Mat4 mul(const Mat4& a, const Mat4& b) {
 }
 
 Mat4 look_at(Vec3 eye, Vec3 target, Vec3 up) {
-  const Vec3 f = normalize(sub(target, eye));
+  const Vec3 f = normalize(target - eye);
   const Vec3 s = normalize(cross(f, up));
   const Vec3 u = cross(s, f);
   return {s.x, u.x, -f.x, 0, s.y, u.y, -f.y, 0, s.z, u.z, -f.z, 0, -dot(s, eye), -dot(u, eye), dot(f, eye), 1};

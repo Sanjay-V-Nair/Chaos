@@ -104,11 +104,11 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <header class="band">
 <div class="wrap">
 <h1>Chaos Engine blueprint</h1>
-<p class="lede">Turn a reference clip or a handful of photos into a humanoid animation of about 3 KB per second. One small trained model finds 2D joints; everything after it is geometry and signal processing you own, and an optional in-app agent only plans and drives engine commands.</p>
+<p class="lede">Turn a reference clip or a handful of photos into a humanoid animation of about 3 KB per second. Trained vision models measure the body in every frame (person boxes, 2D joints, and a 3D body pose from SAM 3D Body); everything after them is geometry and signal processing you own, and an optional in-app agent only plans and drives engine commands.</p>
 <div class="figs">
 <div class="fg"><b>~3 KB/s</b><span>.chaos target, 50 bones at 30 fps (raw float: ~60 KB/s)</span></div>
 <div class="fg"><b>0.67 µs</b><span>ACL-class decode of a 44-bone pose on an iPad Pro</span></div>
-<div class="fg"><b>1</b><span>learned model in the core path: RTMPose / RTMW for 2D joints</span></div>
+<div class="fg"><b>3</b><span>learned vision models, all offline and cached: YOLOX boxes, RTMPose 2D, SAM 3D Body 3D</span></div>
 <div class="fg"><b>0</b><span>AI calls needed to rebuild a .chaos file from its command log</span></div>
 </div>
 <figure class="dg" style="margin-top:18px">
@@ -123,8 +123,8 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 </nav>
 
 <section id="overview" class="band"><div class="wrap">
-<h2>The pipeline has one learned stage, one optional agent, and everything else is code you own</h2>
-<p>Inputs enter on the left; an FBX rig is optional. Only the 2D keypoint network is trained. Chaos contains no Unity code: the .chaos spec is the only contract with the separate Unity plugin, which will import files into ScriptableObjects and play them with its own pure-math runtime. The Director agent sits outside the data path: it reads project state and issues the same commands the UI issues, and the command log alone rebuilds the output.</p>
+<h2>The pipeline has one learned vision stage, one optional agent, and everything else is code you own</h2>
+<p>Inputs enter on the left; an FBX rig is optional. Only the vision stage is trained: person boxes, 2D joints and a per-frame 3D body (changed 2026-12-11: SAM 3D Body replaced the Taylor lift, so film clips with cuts, low angles and inverted poses work). Its outputs are cached, so no network re-runs on replay. No agent is ever required. Chaos contains no Unity code: the .chaos spec is the only contract with the separate Unity plugin, which will import files into ScriptableObjects and play them with its own pure-math runtime. The Director agent sits outside the data path: it reads project state and issues the same commands the UI issues, and the command log alone rebuilds the output.</p>
 <figure class="dg">
 <div class="scroll"><svg class="wide" viewBox="0 0 1100 470" role="img" aria-label="Pipeline diagram showing the learned zone, the algorithmic zone and the agent zone.">
 <defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
@@ -132,14 +132,14 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <text x="172" y="42" class="t2">learned (offline)</text>
 <rect class="zn" x="320" y="20" width="620" height="250" rx="10"/>
 <text x="332" y="42" class="t2">algorithmic, deterministic</text>
-<rect class="bx" x="10" y="70" width="130" height="56" rx="8"/><text x="24" y="94" class="tb">Web clip</text><text x="24" y="113" class="t2">static camera v1</text>
+<rect class="bx" x="10" y="70" width="130" height="56" rx="8"/><text x="24" y="94" class="tb">Web clip</text><text x="24" y="113" class="t2">film shots OK</text>
 <rect class="bx" x="10" y="150" width="130" height="56" rx="8"/><text x="24" y="174" class="tb">Still images</text><text x="24" y="193" class="t2">key poses</text>
 <rect class="bxd" x="10" y="226" width="130" height="56" rx="8"/><text x="24" y="250" class="tb">FBX rig</text><text x="24" y="269" class="t2">optional, ufbx</text>
 <path class="ld" d="M140 254H710V212" marker-end="url(#m1)"/><text x="330" y="248" class="t2">bone map + similarity solve on your rig</text>
 <rect class="bx" x="175" y="60" width="120" height="56" rx="8"/><text x="187" y="84" class="tb">Decode</text><text x="187" y="103" class="t2">FFmpeg, pts</text>
-<rect class="bxr" x="175" y="140" width="120" height="70" rx="8"/><text x="187" y="164" class="tb">2D joints</text><text x="187" y="183" class="t2">RTMPose/RTMW</text><text x="187" y="199" class="t2">ONNX + CoreML</text>
+<rect class="bxr" x="175" y="140" width="120" height="70" rx="8"/><text x="187" y="164" class="tb">Vision</text><text x="187" y="183" class="t2">RTMPose 2D +</text><text x="187" y="199" class="t2">SAM 3D Body</text>
 <rect class="bx" x="335" y="60" width="130" height="56" rx="8"/><text x="347" y="84" class="tb">Filter + fill</text><text x="347" y="103" class="t2">1€, Butterworth</text>
-<rect class="bx" x="335" y="140" width="130" height="70" rx="8"/><text x="347" y="164" class="tb">3D</text><text x="347" y="183" class="t2">Taylor lift or</text><text x="347" y="199" class="t2">triangulation</text>
+<rect class="bx" x="335" y="140" width="130" height="70" rx="8"/><text x="347" y="164" class="tb">3D per shot</text><text x="347" y="183" class="t2">cuts, track,</text><text x="347" y="199" class="t2">camera to world</text>
 <rect class="bx" x="485" y="60" width="140" height="56" rx="8"/><text x="497" y="84" class="tb">Bone lengths</text><text x="497" y="103" class="t2">median, root-to-tip</text>
 <rect class="bx" x="485" y="140" width="140" height="70" rx="8"/><text x="497" y="164" class="tb">Rotations</text><text x="497" y="183" class="t2">swing-twist,</text><text x="497" y="199" class="t2">limb-plane twist</text>
 <rect class="bx" x="645" y="60" width="130" height="56" rx="8"/><text x="657" y="84" class="tb">Contacts</text><text x="657" y="103" class="t2">speed + height</text>
@@ -150,7 +150,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <g class="ln" marker-end="url(#m1)">
 <path d="M140 98H173"/><path d="M140 178H173"/><path d="M235 116V138"/><path d="M295 175H333"/><path d="M400 140V118"/><path d="M465 88H483"/><path d="M555 116V138"/><path d="M625 175H643"/><path d="M710 140V118"/><path d="M775 88H785V120H793"/><path d="M775 175H785V150H793"/><path d="M925 135H958"/><path d="M1020 170V198"/>
 </g>
-<text x="300" y="168" class="t2">x,y,conf</text>
+<text x="300" y="168" class="t2">3D</text>
 <rect class="znr" x="160" y="300" width="780" height="150" rx="10"/>
 <text x="172" y="322" class="t2">agent zone: plans and calls commands, never writes animation data</text>
 <rect class="bx" x="180" y="340" width="150" height="80" rx="8"/><text x="192" y="364" class="tb">Director panel</text><text x="192" y="383" class="t2">your feedback in</text><text x="192" y="399" class="t2">plain words</text>
@@ -180,12 +180,12 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 </div></section>
 
 <section id="capture" class="band"><div class="wrap">
-<h2>Classical markerless tracking loses the body within a second, so one 2D network stays</h2>
+<h2>Classical markerless tracking loses the body within a second, so a learned vision stage stays</h2>
 <div class="two">
 <div>
 <p>The best pre-deep-learning tracker fits a jointed body model to silhouettes and edges with an annealed particle filter. With three calibrated cameras it held about 41 mm joint error on walking. With one or two cameras it lost track after roughly one second; the HumanEva benchmark needed four views for stable tracking.</p>
 <p>A single view is ambiguous: left and right limbs swap, depth flips, arms in front of the torso vanish into the silhouette. Annealing escapes bad local fits but cannot invent information the image does not hold. Web clips are the worst case: one camera, unknown lens, clutter, loose clothes.</p>
-<p>So the line falls here: detecting joints in an unconstrained image needs learning; every step after detection is well-understood math.</p>
+<p>So the line falls here: measuring the body in an unconstrained image (2D joints, and since 2026-12-11 its 3D pose per frame) needs learning; every step after that measurement is well-understood math.</p>
 </div>
 <figure class="dg">
 <svg viewBox="0 0 520 300" role="img" aria-label="One camera sees a limb with two possible depths; three cameras pin it down.">
@@ -210,9 +210,9 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <div class="scroll"><table class="stack">
 <thead><tr><th>Path</th><th>Input</th><th>Learned parts</th><th>Reported quality</th><th>Fit</th></tr></thead>
 <tbody>
-<tr><td>RTMPose/RTMW 2D + Taylor or triangulated 3D + classical cleanup</td><td>Web clips, stills, own video</td><td>One 2D CNN</td><td>2-6° joint error with 4+ cameras (Pose2Sim); single-view depth is the weak spot</td><td><span class="tag yes">Primary</span></td></tr>
+<tr><td>RTMPose/RTMW 2D + Taylor or triangulated 3D + classical cleanup</td><td>Web clips, stills, own video</td><td>One 2D CNN</td><td>2-6° joint error with 4+ cameras (Pose2Sim); single-view depth is the weak spot</td><td><span class="tag maybe">Retired 2026-12-11 (phase 2)</span></td></tr>
 <tr><td>2D + learned temporal lifter (MotionBERT, MotionAGFormer)</td><td>Web clips</td><td>CNN + lifter</td><td>37-39 mm MPJPE on Human3.6M</td><td><span class="tag maybe">Optional, weight risk</span></td></tr>
-<tr><td>SAM 3D Body on MHR rig</td><td>Stills, per frame</td><td>631-840M-param ViT</td><td>54.8 mm MPJPE on 3DPW</td><td><span class="tag maybe">Heavy backend</span></td></tr>
+<tr><td>SAM 3D Body on MHR rig + classical temporal cleanup</td><td>Film clips, stills, per frame</td><td>631-840M-param ViT</td><td>54.8 mm MPJPE on 3DPW; robust to inverted poses, blur, occlusion</td><td><span class="tag yes">Primary (phase 2b)</span></td></tr>
 <tr><td>Phone markers + 3-4 calibrated views</td><td>Own capture</td><td>None</td><td>cm-level expected, unverified</td><td><span class="tag maybe">Later studio mode</span></td></tr>
 <tr><td>User keyframes + KLT tracking + Taylor lift</td><td>Anything</td><td>None</td><td>Depends on user effort</td><td><span class="tag yes">Correction tool</span></td></tr>
 <tr><td>Silhouette particle-filter fitting</td><td>Multi-view studio</td><td>None</td><td>~41 mm with 3 cams, fails ~1 s monocular</td><td><span class="tag nope">Do not build</span></td></tr>
@@ -234,7 +234,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <tr><td>WHAM</td><td>MIT code, outputs SMPL</td><td><span class="tag nope">Blocked via SMPL</span></td></tr>
 <tr><td>GVHMR</td><td>ZJU, non-profit only</td><td><span class="tag nope">Blocked</span></td></tr>
 <tr><td>Sapiens v1</td><td>CC BY-NC 4.0</td><td><span class="tag nope">Blocked</span></td></tr>
-<tr><td>SAM 3D Body + MHR</td><td>Royalty-free; MHR Apache-2.0</td><td><span class="tag yes">Usable</span></td></tr>
+<tr><td>SAM 3D Body + MHR</td><td>SAM Licence; MHR Apache-2.0</td><td><span class="tag yes">In use (non-commercial for now)</span></td></tr>
 <tr><td>RTMPose / RTMW code</td><td>Apache-2.0</td><td><span class="tag maybe">Weights need review</span></td></tr>
 <tr><td>MotionBERT code</td><td>Apache-2.0</td><td><span class="tag maybe">H36M weights risk</span></td></tr>
 <tr><td>FFmpeg</td><td>LGPL build, dynamic link</td><td><span class="tag yes">Usable</span></td></tr>
@@ -264,7 +264,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 </div></section>
 
 <section id="depth" class="band"><div class="wrap">
-<h2>Stage 2: lift to 3D with known bone lengths, or triangulate across phones</h2>
+<h2>Stage 2: a learned 3D body per frame replaced the geometric lift</h2>
 <div class="two">
 <figure class="dg">
 <svg viewBox="0 0 520 320" role="img" aria-label="Taylor's method: known bone length and projected length give depth difference up to a sign.">
@@ -283,6 +283,9 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <figcaption>Under scaled orthography each bone's depth change is known up to its sign. A body of n bones has 2ⁿ candidate poses.</figcaption>
 </figure>
 <div>
+<p><b>Changed 2026-12-11.</b> The engine now runs SAM 3D Body on every person box: a 512x512 crop goes through a DINOv3 backbone and a promptable decoder (ONNX), small MHR and camera heads give body parameters, and MHR forward kinematics plus skinning give 70 keypoints in camera space. The deterministic chain after it maps them to the canonical joints, splits the clip at camera cuts, rotates camera space to world space, rejects outliers, filters each shot and solves rotations, contacts and foot lock exactly as before.</p>
+<p>Why: the geometric lift below needs a static, level camera and an upright subject. Film reference clips (cuts, low angles, an inverted subject, blur, foreground occluders) broke it. The figure stays as the record of the retired method.</p>
+<p><b>Also 2026-12-11: finding the performer.</b> Upright-trained detectors miss hanging or flipping people, so every frame is also searched turned 180° and inverted finds are merged in. When the detector still misses the performer (head cropped, dark armour), you draw a box on a few frames in the Video view; the box is interpolated and the 2D and 3D networks run inside it. By default only the body parts the camera sees are animated; parts out of frame rest and feet never plant unseen. Full body is an opt-in for humanoid retargets.</p>
 <p>Taylor's method takes 2D joints plus relative bone lengths and recovers 3D up to one scale and a toward/away flag per bone. Against OPTOTRAK ground truth it scored 5.27° mean and 3.81° median joint-angle error.</p>
 <h3>Choosing the sign for each bone</h3>
 <ul class="tight">
@@ -293,7 +296,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <h3>With two or more phones</h3>
 <p>Calibrate each phone with a ChArUco board (Zhang's method), sync recordings by cross-correlating audio around a clap, then triangulate every joint with DLT and refine with Ceres. Triangulation gives true scale and removes the sign problem; Pose2Sim reports 2-6° joint error with four cameras.</p>
 <h3>Root motion</h3>
-<p>Moving cameras need SLAM, which is CUDA-heavy Python today. Version 1 supports static-camera clips: root motion comes from hip displacement plus planted-foot pinning, and panning shots are flagged.</p>
+<p>Moving cameras need SLAM, which is CUDA-heavy Python today. With SAM 3D Body the body pose is right under any camera; root motion comes from the predicted camera translation, hip displacement and planted-foot pinning, and is exact only for a static camera. Moving shots are flagged as approximate root motion; camera cuts split the clip into separately solved shots.</p>
 </div>
 </div>
 </div></section>
@@ -685,7 +688,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <section id="keyposes" class="band"><div class="wrap two">
 <div>
 <h2>Still images become key poses, and springs make the motion</h2>
-<p>A handful of photos gives poses, not motion. Each image is solved to a pose (2D joints plus Taylor lift, or SAM 3D Body for rotations); you set the time between them; second-order dynamics fill the in-betweens with overshoot and settle.</p>
+<p>A handful of photos gives poses, not motion. Each image is solved to a pose with SAM 3D Body; you set the time between them; second-order dynamics fill the in-betweens with overshoot and settle.</p>
 <p><code>k1 = ζ/(πf)  k2 = 1/(2πf)²  k3 = rζ/(2πf)</code></p>
 <p>f sets speed, ζ damping (below 1 overshoots), r the anticipation at the start. Integrate with semi-implicit Euler and clamp k2 to at least max(dt²/2 + dt·k1/2, dt·k1) so long frames never explode.</p>
 <h3>What the reference sheet needs beyond poses</h3>
@@ -725,6 +728,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <tr><td>0 Foundations</td><td>A project that builds, tests and fails safely</td><td>CMake presets and vcpkg; core error type, logging, atomic file I/O; command system with undo, log and transactions; frozen .chaos container; test and fuzz harness; Vulkan window with ImGui</td><td>App opens on MoltenVK; tests pass</td></tr>
 <tr><td>1 Vertical slice</td><td>Your clip moves a skeleton</td><td>FFmpeg decode with pts; RTMPose via ONNX Runtime; naive per-frame lift; .chaos v0 with raw samples; project file with cached detections; viewport playback</td><td>A 10 s static-camera clip plays as a skeleton and round-trips through .chaos</td></tr>
 <tr><td>2 3D and cleanup</td><td>Clean, game-ready rotations</td><td>Reject and fill; One Euro and Butterworth; bone lengths; Taylor lift with shortest-path signs; swing-twist rotations; contacts; foot-lock IK</td><td>Feet stay planted; joint angles stable on the evaluation set</td></tr>
+<tr><td>2b Learned 3D</td><td>Film clips work</td><td>Shot-cut detection; SAM 3D Body per frame via ONNX; detections cache v2 with 3D; 3D cleanup per shot; Taylor lift removed</td><td>BlackWidowTrim.mov and test.mp4: no flips, feet planted, upright landing</td></tr>
 <tr><td>3 Codec</td><td>0.01 cm error, about 3 KB/s expected</td><td>Track classes; segments; range reduction; variable bit rate against virtual-vertex error; ACL comparison; reader fuzzing</td><td>Error target met on CMU and on own clips</td></tr>
 <tr><td>4 Rig and similarity</td><td>Your character, scored</td><td>ufbx import; bone mapping (DFS, names, Hungarian); similarity solver; score timeline; auto-tune; RIGS chunk</td><td>Your FBX rig plays the solved clip with scores shown</td></tr>
 <tr><td>5 Editor and key poses</td><td>Fix and author by hand</td><td>Timeline and curve view; KLT-assisted joint correction; image key poses; springs; props and events</td><td>The five-pose entry sequence built from images</td></tr>
@@ -737,7 +741,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <div>
 <h2>Open risks, smaller than they first look</h2>
 <ul class="tight">
-<li>Single-view depth stays ambiguous; Taylor's sign choice and joint limits carry most of it, a second phone removes it.</li>
+<li>Single-view depth stays ambiguous; SAM 3D Body's learned prior carries most of it (since 2026-12-11), the temporal filter removes per-frame wobble, a second phone removes it.</li>
 <li>Pretrained weight licences (COCO, Human3.6M) need legal review before release.</li>
 <li>Copyright and likeness of online source videos were not researched.</li>
 <li>No published benchmark covers throws, jumps or crouches: build your own evaluation set.</li>

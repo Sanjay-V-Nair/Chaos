@@ -20,7 +20,7 @@ fs::path fresh_dir(const char* name) {
   return d;
 }
 
-const PoseModelPaths kModels{CHAOS_YOLOX_ONNX, CHAOS_RTMPOSE_ONNX};
+const PoseModelPaths kModels{CHAOS_YOLOX_ONNX, CHAOS_RTMPOSE_ONNX, CHAOS_SAM3DB_DIR};
 
 void tick_until_idle(AppModel& model, AppController& c) {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
@@ -34,11 +34,15 @@ void tick_until_idle(AppModel& model, AppController& c) {
 }  // namespace
 
 TEST_CASE("frame_at picks the last frame at or before t") {
-  const std::vector<double> times{0, 0.1, 0.3};
-  CHECK(frame_at(times, -1) == 0);
-  CHECK(frame_at(times, 0.05) == 0);
-  CHECK(frame_at(times, 0.3) == 2);
-  CHECK(frame_at(times, 9) == 2);
+  ClipV0 clip;
+  clip.rate_hz = 10;
+  clip.start_s = 0.5;
+  clip.root.resize(3);
+  CHECK(frame_at(clip, -1) == 0);
+  CHECK(frame_at(clip, 0.55) == 0);
+  CHECK(frame_at(clip, 0.7) == 2);
+  CHECK(frame_at(clip, 9) == 2);
+  CHECK(clip_end_s(clip) == 0.7);
 }
 
 TEST_CASE("controller bakes, exports and re-opens identically") {
@@ -102,4 +106,45 @@ TEST_CASE("re-analysis clears a subject picked on the old detections") {
   CHECK(model.status.find("pick the subject again") != std::string::npos);
   c.undo();  // the clear is an ordinary undoable command
   CHECK(model.project->session().subject);
+}
+
+TEST_CASE("controller set_contact re-bakes with the override") {
+  const fs::path dir = fresh_dir("chaos_ctrl_contact");
+  AppModel model;
+  AppController c(model, kModels);
+  c.new_project(dir, CHAOS_DEMO_IMAGE);
+  c.start_analysis();
+  tick_until_idle(model, c);
+  REQUIRE(model.clip);
+  c.set_contact({Foot::left, 0, 0, false});
+  REQUIRE(model.clip);
+  CHECK((model.clip->contacts[0] & 1) == 0);
+  c.set_contact({Foot::left, 0, 0, true});
+  CHECK((model.clip->contacts[0] & 1) == 1);
+  c.undo();
+  CHECK((model.clip->contacts[0] & 1) == 0);
+}
+
+TEST_CASE("controller shows a video frame and tracks a drawn box into the subject") {
+  const fs::path dir = fresh_dir("chaos_ctrl_box");
+  AppModel model;
+  AppController c(model, kModels);
+  c.new_project(dir, CHAOS_DEMO_IMAGE);
+  c.start_analysis();
+  tick_until_idle(model, c);
+  c.show_frame(0);
+  REQUIRE(model.still);
+  CHECK(model.still->width > 0);
+  CHECK(model.still->rgba.size() == static_cast<size_t>(model.still->width) * model.still->height * 4);
+  CHECK(model.still->scale > 0);
+  CHECK(std::max(model.still->width, model.still->height) <= VideoStill::kMaxSide);
+  const auto box = model.project->detections()->frames[0][0].box;
+  c.add_subject_box({0, box});
+  c.start_box_tracking();
+  tick_until_idle(model, c);
+  INFO(model.status);
+  REQUIRE(model.project->session().subject);
+  CHECK(model.project->session().subject->index == 0);
+  CHECK(model.project->detections()->frames[0][0].box_score == kDrawnBoxScore);
+  CHECK(model.clip);
 }

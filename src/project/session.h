@@ -5,18 +5,32 @@
 
 #include "command/command_stack.h"
 #include "pose2d/subject_track.h"
+#include "solve/contact_types.h"
 
+#include <array>
+#include <cstdint>
 #include <memory>
+#include <span>
 #include <optional>
+#include <vector>
 
 namespace chaos {
 
 inline constexpr float kMinSubjectHeight = 0.5f;
 inline constexpr float kMaxSubjectHeight = 2.5f;
 
+// A box the user drew around the subject on one frame (image pixels x1, y1, x2, y2).
+struct SubjectBox {
+  std::uint32_t frame;
+  std::array<float, 4> box;
+};
+
 struct SessionModel {
   float subject_height_m = 1.75f;
   std::optional<SubjectChoice> subject;
+  std::vector<ContactOverride> contact_overrides;  // applied in order after detection
+  bool full_body = false;
+  std::vector<SubjectBox> subject_boxes;  // sorted by frame, at most one per frame  // false: only bones seen in the video move; true: unseen parts keep the network's guess
 };
 
 // "set_subject_height", params e.g. "1.82"
@@ -25,6 +39,18 @@ std::unique_ptr<Command> make_set_subject_height(SessionModel& m, float metres);
 std::unique_ptr<Command> make_select_subject(SessionModel& m, SubjectChoice c);
 // "clear_subject", no params
 std::unique_ptr<Command> make_clear_subject(SessionModel& m);
+// "set_contact", params "<L|R> <first> <last> <0|1>"; first ≤ last
+std::unique_ptr<Command> make_set_contact(SessionModel& m, ContactOverride o);
+// "set_full_body", params "0" or "1"
+std::unique_ptr<Command> make_set_full_body(SessionModel& m, bool on);
+// "add_subject_box", params "<frame> <x1> <y1> <x2> <y2>"; replaces a box on the same frame
+std::unique_ptr<Command> make_add_subject_box(SessionModel& m, SubjectBox b);
+// "clear_subject_boxes", no params
+std::unique_ptr<Command> make_clear_subject_boxes(SessionModel& m);
+
+// The subject's box on `frame`: linear between the surrounding keys, nullopt before the first or after the last.
+std::optional<std::array<float, 4>> box_at(std::span<const SubjectBox> keys, std::uint32_t frame);
+
 CommandRegistry make_session_registry(SessionModel& m);
 
 }  // namespace chaos

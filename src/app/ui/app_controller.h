@@ -1,11 +1,15 @@
 #pragma once
 
 #include "app/ui/app_model.h"
+#include "media/video_decoder.h"
 #include "pose2d/pose_estimator.h"
 #include "pose2d/subject_track.h"
+#include "solve/contact_types.h"
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -25,9 +29,14 @@ class AppController {
   void new_project(const std::filesystem::path& dir, const std::filesystem::path& video);
   void open_project(const std::filesystem::path& dir);
   void start_analysis();  // worker thread; tick() stores the cache, then bakes
+  void add_subject_box(SubjectBox b);   // command; takes effect on start_box_tracking
+  void clear_subject_boxes();           // command
+  void start_box_tracking();  // worker: 2D + 3D on the drawn boxes, then selects them as the subject and bakes
+  void show_frame(std::uint32_t frame);  // decodes into model.still (main thread)
   void cancel_analysis();
   void select_subject(SubjectChoice c);  // command, then re-bake
   void set_subject_height(float metres);  // command, then re-bake
+  void set_contact(ContactOverride o);    // command, then re-bake
   void undo();
   void redo();
   void export_clip(std::string_view name);  // write_file_atomic to the project's export_path
@@ -41,6 +50,8 @@ class AppController {
   void after_command(const Result<void>& r);
   void rebake();
   void apply_analysis(Result<DetectionCache> result);
+  using Job = std::function<Result<DetectionCache>(PoseEstimator&, BodyEstimator&)>;
+  void start_job(std::string status, Job job);
   void advance_playback(double dt_s);
 
   AppModel& model_;
@@ -48,9 +59,15 @@ class AppController {
   std::thread worker_;
   std::mutex slot_mutex_;
   std::optional<Result<DetectionCache>> slot_;  // worker → main thread, guarded by slot_mutex_
+  bool box_job_ = false;                         // the running job tracks drawn boxes
+  std::unique_ptr<VideoDecoder> still_decoder_;  // video view; next() yields frame still_next_
+  std::uint32_t still_next_ = 0;
+  std::uint64_t still_id_ = 0;
 };
 
-// Frame index for time t: last frame with time ≤ t (no interpolation in phase 1). 0 for empty times.
-std::size_t frame_at(std::span<const double> times, double t);
+// Frame index for time t: last frame with time ≤ t (no interpolation). 0 for an empty clip.
+std::size_t frame_at(const ClipV0& clip, double t);
+// Time of the last frame; start_s for an empty clip.
+double clip_end_s(const ClipV0& clip);
 
 }  // namespace chaos

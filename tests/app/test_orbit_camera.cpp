@@ -1,10 +1,13 @@
 #include "app/orbit_camera.h"
 #include "app/skeleton_renderer.h"
+#include "app/ui/panels.h"
+#include "solve/skeleton.h"
 #include "pose2d/pose_types.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <vector>
 
 using namespace chaos;
@@ -66,4 +69,43 @@ TEST_CASE("confidence picks the line colour") {
   CHECK(v[0].rgba == kLineGreen);
   CHECK(v[2].rgba == kLineAmber);
   CHECK(v[4].rgba == kLineRed);
+}
+
+namespace {
+// One-frame canonical clip in the bind pose.
+void bind_model(AppModel& m, std::uint8_t contacts) {
+  ClipV0 c;
+  const Skeleton skel = anthropometric_skeleton(1.75f);
+  c.bone_names.assign(kBoneNames.begin(), kBoneNames.end());
+  c.parents.assign(kBoneParents.begin(), kBoneParents.end());
+  c.offsets.assign(skel.offsets.begin(), skel.offsets.end());
+  c.root = {skel.offsets[Hips]};
+  c.rotations.assign(kBoneCount, Quat{});
+  c.confidence.assign(kBoneCount, 1.0f);
+  c.contacts = {contacts};
+  m.clip = c;
+}
+}  // namespace
+
+TEST_CASE("viewport lines for a rotation clip draw every non-root bone") {
+  AppModel m;
+  bind_model(m, 0);
+  const auto v = viewport_lines(m);
+  CHECK(v.size() == 21 * 2 + 5 * 2 + 44);
+  // Head-top stub: 0.130 H straight up from the Head joint.
+  const auto top = std::max_element(v.begin(), v.end(), [](const LineVertex& a, const LineVertex& b) { return a.y < b.y; });
+  CHECK(top->y == Catch::Approx(1.75f).margin(0.01f));
+}
+
+TEST_CASE("planted feet draw in the contact colour") {
+  AppModel m;
+  bind_model(m, 1);  // left planted
+  const auto v = viewport_lines(m);
+  int left = 0, other = 0;
+  for (const auto& p : v) {
+    if (p.rgba != kLineContact) continue;
+    (p.x > 0 ? left : other) += 1;
+  }
+  CHECK(left == 4);  // foot segment + toe stub, two vertices each
+  CHECK(other == 0);
 }

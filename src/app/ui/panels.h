@@ -5,7 +5,10 @@
 #include "app/ui/app_controller.h"
 #include "app/ui/app_model.h"
 
+#include <imgui.h>
+
 #include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -15,7 +18,8 @@ namespace chaos {
 // Owns only view state (text fields, camera).
 class Panels {
  public:
-  explicit Panels(std::string gpu_label) : gpu_label_(std::move(gpu_label)) {}
+  // video_tex: a registered ImGui user texture of VideoStill::kMaxSide² RGBA, or nullptr (no video view).
+  Panels(std::string gpu_label, ImTextureData* video_tex) : gpu_label_(std::move(gpu_label)), video_tex_(video_tex) {}
 
   void draw(const AppModel& model, AppController& controller);
   const OrbitCamera& camera() const { return camera_; }
@@ -25,11 +29,20 @@ class Panels {
   void subject_panel(const AppModel& model, AppController& controller);
   void playback_panel(const AppModel& model, AppController& controller);
   void export_panel(const AppModel& model, AppController& controller);
+  void contacts_panel(const AppModel& model, AppController& controller);
+  void video_panel(const AppModel& model, AppController& controller);
   void status_bar(const AppModel& model);
   void camera_input();
 
   std::string gpu_label_;
+  ImTextureData* video_tex_ = nullptr;
+  std::uint64_t uploaded_still_ = 0;  // VideoStill::id now in video_tex_
+  std::uint32_t video_frame_ = 0;     // source frame shown in the video view
+  bool dragging_ = false;
+  std::array<float, 2> drag_from_{};  // source pixels
   OrbitCamera camera_;
+  std::array<std::array<int, 2>, 2> contact_range_{};  // per foot: first, last frame (1-based in the UI)
+  std::size_t contact_frame_ = static_cast<std::size_t>(-1);  // playhead frame the ranges were reset for
   std::array<char, 1024> project_dir_{};
   std::array<char, 1024> video_path_{};
   std::array<char, 128> export_name_{"take1"};

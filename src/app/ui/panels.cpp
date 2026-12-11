@@ -1,22 +1,53 @@
 #include "app/ui/panels.h"
 
+#include "solve/skeleton.h"
+
 #include <imgui.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 namespace chaos {
 
 std::vector<LineVertex> viewport_lines(const AppModel& model) {
-  if (!model.clip || model.clip->times.empty()) return skeleton_lines({}, {}, {});
+  if (!model.clip || model.clip->frames() == 0) return skeleton_lines({}, {}, {});
   const ClipV0& clip = *model.clip;
-  const std::size_t joints = clip.joint_names.size();
-  const std::size_t f = frame_at(clip.times, model.playback.time_s);
-  std::vector<Vec3> pos(joints);
-  for (std::size_t j = 0; j < joints; ++j) {
-    const float* p = &clip.positions[(f * joints + j) * 3];
-    pos[j] = {p[0], p[1], p[2]};
+  const std::size_t bones = clip.bone_names.size();
+  const std::size_t f = frame_at(clip, model.playback.time_s);
+  // Forward kinematics; parents come before children.
+  std::vector<Vec3> pos(bones);
+  std::vector<Quat> world(bones);
+  for (std::size_t b = 0; b < bones; ++b) {
+    const int p = clip.parents[b];
+    const Quat local = clip.rotations[f * bones + b];
+    world[b] = p < 0 ? local : world[p] * local;
+    pos[b] = p < 0 ? clip.root[f] : pos[p] + rotate(world[p], clip.offsets[b]);
   }
-  return skeleton_lines(pos, std::span(clip.confidence).subspan(f * joints, joints), clip.parents);
+  auto lines = skeleton_lines(pos, std::span(clip.confidence).subspan(f * bones, bones), clip.parents);
+  if (bones != kBoneCount) return lines;  // stubs and contacts need the canonical skeleton
+
+  // End stubs: the canonical skeleton has no joint at the head top, finger tips or toe tips.
+  const float h = length(clip.offsets[LeftLowerLeg]) / 0.245f;  // thigh = 0.245 H
+  const std::uint8_t contact = f < clip.contacts.size() ? clip.contacts[f] : 0;
+  auto stub = [&](int b, Vec3 bind_dir, float fraction, std::uint32_t colour) {
+    const Vec3 tip = pos[b] + rotate(world[b], normalize(bind_dir) * (fraction * h));
+    lines.push_back({pos[b].x, pos[b].y, pos[b].z, colour});
+    lines.push_back({tip.x, tip.y, tip.z, colour});
+  };
+  const std::uint32_t c = kLineGreen;
+  stub(Head, {0, 1, 0}, kHeadTopFraction, c);
+  stub(LeftHand, clip.offsets[LeftHand], kHandFraction, c);
+  stub(RightHand, clip.offsets[RightHand], kHandFraction, c);
+  for (auto [toes, bit] : {std::pair{LeftToes, 1}, std::pair{RightToes, 2}}) {
+    const bool planted = contact & bit;
+    stub(toes, {0, 0, 1}, kToeTipFraction, planted ? kLineContact : c);
+    if (!planted) continue;
+    // The foot segment (child = Toes) is the (Toes)th non-root bone pair in skeleton_lines' order.
+    const std::size_t i = 2 * static_cast<std::size_t>(toes - 1);
+    lines[i].rgba = lines[i + 1].rgba = kLineContact;
+  }
+  return lines;
 }
 
 void Panels::draw(const AppModel& model, AppController& controller) {
@@ -25,6 +56,8 @@ void Panels::draw(const AppModel& model, AppController& controller) {
   subject_panel(model, controller);
   playback_panel(model, controller);
   export_panel(model, controller);
+  contacts_panel(model, controller);
+  video_panel(model, controller);
   status_bar(model);
   camera_input();
 }
@@ -58,10 +91,11 @@ void Panels::subject_panel(const AppModel& model, AppController& controller) {
   ImGui::Begin("Subject");
   if (model.project && model.project->detections()) {
     const auto& frames = model.project->detections()->frames;
-    std::uint32_t first = 0;
-    while (first < frames.size() && frames[first].empty()) ++first;
-    if (first < frames.size() && frames[first].size() > 1) {
-      ImGui::Text("People on frame %u:", first);
+    const std::uint32_t first = std::min<std::uint32_t>(video_frame_, static_cast<std::uint32_t>(frames.size()) - 1);
+    if (frames.empty() || frames[first].empty()) {
+      ImGui::TextDisabled("Nobody found on frame %u: draw a box in the Video view", video_frame_);
+    } else {
+      ImGui::Text("People on frame %u (pick in the Video view):", first);
       const auto& chosen = model.project->session().subject;
       for (std::uint32_t i = 0; i < frames[first].size(); ++i) {
         char label[64];
@@ -79,16 +113,134 @@ void Panels::subject_panel(const AppModel& model, AppController& controller) {
   ImGui::End();
 }
 
+// Shows one source frame with the detections; click a box to make it the subject, drag to draw the subject's box.
+void Panels::video_panel(const AppModel& model, AppController& controller) {
+  ImGui::Begin("Video");
+  if (!video_tex_ || !model.project || !model.project->detections() || model.project->detections()->frames.empty()) {
+    ImGui::TextDisabled("Analyse a video first");
+    ImGui::End();
+    return;
+  }
+  const auto& frames = model.project->detections()->frames;
+  int f = static_cast<int>(std::min<size_t>(video_frame_, frames.size() - 1));
+  ImGui::SliderInt("Frame", &f, 0, static_cast<int>(frames.size()) - 1);
+  video_frame_ = static_cast<std::uint32_t>(f);
+  if (!model.busy) controller.show_frame(video_frame_);
+  const auto& boxes = model.project->session().subject_boxes;
+  ImGui::Text("%zu box(es) drawn", boxes.size());
+  ImGui::SameLine();
+  if (ImGui::Button("Track boxes")) controller.start_box_tracking();
+  ImGui::SameLine();
+  if (ImGui::Button("Clear boxes")) controller.clear_subject_boxes();
+  if (!model.still) {
+    ImGui::End();
+    return;
+  }
+  const VideoStill& st = *model.still;
+  if (uploaded_still_ != st.id && video_tex_->Status != ImTextureStatus_WantCreate) {
+    for (int y = 0; y < st.height; ++y)
+      std::memcpy(video_tex_->GetPixelsAt(0, y), &st.rgba[static_cast<size_t>(y) * st.width * 4], static_cast<size_t>(st.width) * 4);
+    video_tex_->UpdateRect = {0, 0, static_cast<unsigned short>(st.width), static_cast<unsigned short>(st.height)};
+    video_tex_->SetStatus(ImTextureStatus_WantUpdates);
+    uploaded_still_ = st.id;
+  }
+  const float avail = std::max(64.0f, ImGui::GetContentRegionAvail().x);
+  const float k = avail / static_cast<float>(st.width);  // screen px per still px
+  const ImVec2 size{avail, static_cast<float>(st.height) * k};
+  const ImVec2 o = ImGui::GetCursorScreenPos();
+  const float side = static_cast<float>(VideoStill::kMaxSide);
+  ImGui::Image(video_tex_->GetTexRef(), size, {0, 0}, {static_cast<float>(st.width) / side, static_cast<float>(st.height) / side});
+  const float to_screen = st.scale * k;  // screen px per source px
+  auto screen = [&](float x, float y) { return ImVec2{o.x + x * to_screen, o.y + y * to_screen}; };
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const auto& chosen = model.project->session().subject;
+  const auto& here = frames[st.frame < frames.size() ? st.frame : 0];
+  for (std::uint32_t i = 0; i < here.size(); ++i) {
+    const auto& b = here[i].box;
+    const bool picked = chosen && chosen->frame == st.frame && chosen->index == i;
+    dl->AddRect(screen(b[0], b[1]), screen(b[2], b[3]), picked ? IM_COL32(80, 255, 80, 255) : IM_COL32(255, 200, 60, 200), 0, 0, picked ? 3.0f : 1.5f);
+  }
+  if (auto key = box_at(boxes, st.frame))
+    dl->AddRect(screen((*key)[0], (*key)[1]), screen((*key)[2], (*key)[3]), IM_COL32(80, 160, 255, 255), 0, 0, 2.0f);
+
+  // Mouse: a click picks the smallest detection under it; a drag draws a box.
+  ImGui::SetCursorScreenPos(o);
+  ImGui::InvisibleButton("##video", size);
+  const ImVec2 m = ImGui::GetMousePos();
+  const std::array<float, 2> src{(m.x - o.x) / to_screen, (m.y - o.y) / to_screen};
+  if (ImGui::IsItemActivated()) {
+    dragging_ = true;
+    drag_from_ = src;
+  }
+  if (dragging_ && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    dl->AddRect(screen(drag_from_[0], drag_from_[1]), m, IM_COL32(80, 160, 255, 255), 0, 0, 2.0f);
+  if (dragging_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+    dragging_ = false;
+    const std::array<float, 4> box{std::min(drag_from_[0], src[0]), std::min(drag_from_[1], src[1]),
+                                   std::max(drag_from_[0], src[0]), std::max(drag_from_[1], src[1])};
+    if ((box[2] - box[0]) * to_screen > 8 && (box[3] - box[1]) * to_screen > 8) {
+      controller.add_subject_box({st.frame, box});
+    } else {
+      int best = -1;
+      float best_area = 0;
+      for (int i = 0; i < static_cast<int>(here.size()); ++i) {
+        const auto& b = here[i].box;
+        const float area = (b[2] - b[0]) * (b[3] - b[1]);
+        if (src[0] >= b[0] && src[0] <= b[2] && src[1] >= b[1] && src[1] <= b[3] && (best < 0 || area < best_area))
+          best = i, best_area = area;
+      }
+      if (best >= 0) controller.select_subject({st.frame, static_cast<std::uint32_t>(best)});
+    }
+  }
+  ImGui::End();
+}
+
 void Panels::playback_panel(const AppModel& model, AppController& controller) {
   ImGui::Begin("Playback");
-  if (model.clip && !model.clip->times.empty()) {
+  if (model.clip && model.clip->frames() > 0) {
     Playback pb = model.playback;
     if (ImGui::Button(pb.playing ? "Pause" : "Play")) pb.playing = !pb.playing;
-    double lo = 0, hi = model.clip->times.back();
+    double lo = model.clip->start_s, hi = clip_end_s(*model.clip);
     ImGui::SliderScalar("Time (s)", ImGuiDataType_Double, &pb.time_s, &lo, &hi, "%.2f");
     ImGui::SliderFloat("Speed", &pb.speed, 0.1f, 2.0f, "%.1fx");
-    ImGui::Text("Frame %zu / %zu", frame_at(model.clip->times, pb.time_s) + 1, model.clip->times.size());
+    ImGui::Text("Frame %zu / %zu", frame_at(*model.clip, pb.time_s) + 1, model.clip->frames());
     controller.set_playback(pb);
+  } else {
+    ImGui::TextDisabled("No clip loaded");
+  }
+  ImGui::End();
+}
+
+void Panels::contacts_panel(const AppModel& model, AppController& controller) {
+  ImGui::Begin("Contacts");
+  if (model.clip && model.clip->contacts.size() == model.clip->frames() && model.clip->frames() > 0) {
+    const auto& c = model.clip->contacts;
+    const std::size_t f = frame_at(*model.clip, model.playback.time_s);
+    const std::size_t shown = contact_frame_;
+    for (auto [label, foot] : {std::pair{"Left", Foot::left}, std::pair{"Right", Foot::right}}) {
+      const int bit = 1 << static_cast<int>(foot);
+      const bool planted = c[f] & bit;
+      auto& range = contact_range_[static_cast<int>(foot)];
+      if (f != shown) {
+        // Default range: the contiguous run (planted or free) around the playhead.
+        std::size_t first = f, last = f;
+        while (first > 0 && bool(c[first - 1] & bit) == planted) --first;
+        while (last + 1 < c.size() && bool(c[last + 1] & bit) == planted) ++last;
+        range = {static_cast<int>(first) + 1, static_cast<int>(last) + 1};
+      }
+      ImGui::PushID(label);
+      ImGui::Text("%s: %s", label, planted ? "planted" : "free");
+      ImGui::InputInt2("Frames", range.data());
+      const int n = static_cast<int>(c.size());
+      range = {std::clamp(range[0], 1, n), std::clamp(range[1], 1, n)};
+      const auto lo = static_cast<std::uint32_t>(std::min(range[0], range[1]) - 1);
+      const auto hi = static_cast<std::uint32_t>(std::max(range[0], range[1]) - 1);
+      if (ImGui::Button("Plant")) controller.set_contact({foot, lo, hi, true});
+      ImGui::SameLine();
+      if (ImGui::Button("Free")) controller.set_contact({foot, lo, hi, false});
+      ImGui::PopID();
+    }
+    contact_frame_ = f;
   } else {
     ImGui::TextDisabled("No clip loaded");
   }

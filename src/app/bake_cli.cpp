@@ -5,11 +5,13 @@
 #include "project/analyze.h"
 #include "project/project.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace chaos {
 namespace {
@@ -22,7 +24,7 @@ int fail(const Error& e) {
 }
 
 int usage() {
-  std::fprintf(stderr, "error: invalid_argument: usage: chaos_app --bake <video> <project_dir> <out.chaos> [--subject <index>] [--height <m>]\n");
+  std::fprintf(stderr, "error: invalid_argument: usage: chaos_app --bake <video> <project_dir> <out.chaos> [--subject <index>] [--height <m>] [--full-body 0|1] [--box <frame>,<x1>,<y1>,<x2>,<y2>]...\n");
   return 1;
 }
 
@@ -51,8 +53,10 @@ Result<void> ensure_detections(Project& project, const PoseModelPaths& models) {
   }
   auto pose = PoseEstimator::create(models);
   if (!pose) return std::unexpected(pose.error());
+  auto body = BodyEstimator::create(models.body);
+  if (!body) return std::unexpected(body.error());
   Progress progress;
-  auto cache = analyze_video(project.source(), project.source_hash(), **pose, progress);
+  auto cache = analyze_video(project.source(), project.source_hash(), **pose, **body, progress);
   if (!cache) return std::unexpected(cache.error());
   return project.store_detections(*cache);
 }
@@ -64,10 +68,18 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
   const fs::path video = argv[2], dir = argv[3], out = argv[4];
   std::optional<std::uint32_t> subject;
   std::optional<float> height;
+  std::optional<std::uint32_t> full_body;
+  std::vector<std::string> boxes;  // "<frame> <x1> <y1> <x2> <y2>", the add_subject_box params
   for (int i = 5; i + 1 < argc; i += 2) {
     const std::string_view flag = argv[i], value = argv[i + 1];
     if (flag == "--subject" && (subject = parse<std::uint32_t>(value))) continue;
     if (flag == "--height" && (height = parse<float>(value))) continue;
+    if (flag == "--full-body" && (full_body = parse<std::uint32_t>(value)) && *full_body <= 1) continue;
+    if (flag == "--box") {
+      boxes.emplace_back(value);
+      std::replace(boxes.back().begin(), boxes.back().end(), ',', ' ');
+      continue;
+    }
     return usage();
   }
   if ((argc - 5) % 2 != 0) return usage();
@@ -79,15 +91,37 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
 
   if (height)
     if (auto r = p.commands().execute(make_set_subject_height(p.session(), *height)); !r) return fail(r.error());
+  if (full_body)
+    if (auto r = p.commands().execute(make_set_full_body(p.session(), *full_body == 1)); !r) return fail(r.error());
   if (subject) {
     const auto& frames = p.detections()->frames;
     std::uint32_t first = 0;
     while (first < frames.size() && frames[first].empty()) ++first;
     if (auto r = p.commands().execute(make_select_subject(p.session(), {first, *subject})); !r) return fail(r.error());
   }
+  if (!boxes.empty()) {
+    auto reg = make_session_registry(p.session());
+    if (auto r = p.commands().execute(make_clear_subject_boxes(p.session())); !r) return fail(r.error());
+    for (const std::string& b : boxes) {
+      auto cmd = reg.make("add_subject_box", b);
+      if (!cmd) return fail(cmd.error());
+      if (auto r = p.commands().execute(std::move(*cmd)); !r) return fail(r.error());
+    }
+    auto pose = PoseEstimator::create(models);
+    if (!pose) return fail(pose.error());
+    auto body = BodyEstimator::create(models.body);
+    if (!body) return fail(body.error());
+    Progress progress;
+    auto tracked = track_boxes(p.source(), *p.detections(), p.session().subject_boxes, **pose, **body, progress);
+    if (!tracked) return fail(tracked.error());
+    if (auto r = p.store_detections(*tracked); !r) return fail(r.error());
+    const SubjectChoice first{p.session().subject_boxes.front().frame, 0};
+    if (auto r = p.commands().execute(make_select_subject(p.session(), first)); !r) return fail(r.error());
+  }
 
   auto clip = bake_clip(*p.detections(), p.session());
   if (!clip) return fail(clip.error());
+  if (auto w = still_subject_warning(*p.detections(), p.session()); !w.empty()) std::printf("warning: %s\n", w.c_str());
   auto bytes = encode_clip_v0(*clip);
   if (!bytes) return fail(bytes.error());
   if (auto r = write_file_atomic(out, *bytes); !r) return fail(r.error());
@@ -97,7 +131,31 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
   if (!back) return fail(back.error());
   auto decoded = decode_clip_v0(*back);
   if (!decoded) return fail(decoded.error());
-  std::printf("frames: %zu joints: %zu\n", decoded->times.size(), decoded->joint_names.size());
+  std::printf("frames: %zu joints: %zu\n", decoded->frames(), decoded->bone_names.size());
+  return 0;
+}
+
+int run_eval(int argc, char** argv, const PoseModelPaths& models) {
+  const bool has_height = argc == 6 && std::string_view(argv[4]) == "--height";
+  const std::optional<float> height = has_height ? parse<float>(argv[5]) : std::nullopt;
+  if (!(argc == 4 || (has_height && height))) {
+    std::fprintf(stderr, "error: invalid_argument: usage: chaos_app --eval <video> <project_dir> [--height <m>]\n");
+    return 1;
+  }
+  auto project = open_or_create(argv[3], argv[2]);
+  if (!project) return fail(project.error());
+  Project& p = **project;
+  if (auto r = ensure_detections(p, models); !r) return fail(r.error());
+  if (height)
+    if (auto r = p.commands().execute(make_set_subject_height(p.session(), *height)); !r) return fail(r.error());
+  if (auto r = p.save(); !r) return fail(r.error());
+
+  auto solved = solve_session(*p.detections(), p.session());
+  if (!solved) return fail(solved.error());
+  const SolveMetrics m = measure(*solved);
+  std::printf("frames: %zu skate_cm: %.2f flips: %d jitter_p95_deg: %.2f shots: %zu camera_moving: %s\n",
+              solved->anim.local.size(), m.foot_skate_m * 100, m.flips, m.jitter_p95_deg, solved->anim.cuts.size() + 1,
+              m.camera_moving ? "yes" : "no");
   return 0;
 }
 

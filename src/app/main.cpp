@@ -8,6 +8,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <imgui.h>
+#include <imgui_internal.h>  // RegisterUserTexture
 
 #include <algorithm>
 #include <csignal>
@@ -40,8 +41,11 @@ int run_probe() {
 int run_window(GLFWwindow* window, const chaos::PoseModelPaths& models) {
   auto vk = chaos::VkContext::create(window);
   if (!vk) return fail(vk.error());
+  ImTextureData video_tex;  // declared before ui: ImGui's Vulkan shutdown frees its GPU image, then this goes
   auto ui = chaos::ImGuiLayer::create(window, **vk);
   if (!ui) return fail(ui.error());
+  video_tex.Create(ImTextureFormat_RGBA32, chaos::VideoStill::kMaxSide, chaos::VideoStill::kMaxSide);
+  ImGui::RegisterUserTexture(&video_tex);
   auto skeleton = chaos::SkeletonRenderer::create(**vk);
   if (!skeleton) return fail(skeleton.error());
   const chaos::GpuInfo gpu = (*vk)->info();
@@ -49,7 +53,7 @@ int run_window(GLFWwindow* window, const chaos::PoseModelPaths& models) {
 
   chaos::AppModel model;
   chaos::AppController controller(model, models);  // destroyed first: joins the worker before model goes
-  chaos::Panels panels(gpu.device_name + " / " + gpu.driver_name);
+  chaos::Panels panels(gpu.device_name + " / " + gpu.driver_name, &video_tex);
 
   while (!glfwWindowShouldClose(window) && !g_quit) {
     glfwPollEvents();
@@ -84,8 +88,11 @@ int guarded_run(GLFWwindow* window, const chaos::PoseModelPaths& models) {
 int main(int argc, char** argv) {
   if (argc > 1 && std::string_view(argv[1]) == "--probe") return run_probe();
   // shortcut: model paths point into the build tree; bundling comes in phase 6.
-  const chaos::PoseModelPaths models{CHAOS_YOLOX_ONNX, CHAOS_RTMPOSE_ONNX};
+  const chaos::PoseModelPaths models{CHAOS_YOLOX_ONNX, CHAOS_RTMPOSE_ONNX, CHAOS_SAM3DB_DIR};
+  // Line-buffered: once the box-tracking models have run, process teardown drops a full stdout buffer.
+  std::setvbuf(stdout, nullptr, _IOLBF, 0);
   if (argc > 1 && std::string_view(argv[1]) == "--bake") return chaos::run_bake(argc, argv, models);
+  if (argc > 1 && std::string_view(argv[1]) == "--eval") return chaos::run_eval(argc, argv, models);
 
   std::signal(SIGINT, [](int) { g_quit = 1; });
   std::signal(SIGTERM, [](int) { g_quit = 1; });

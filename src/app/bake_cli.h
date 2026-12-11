@@ -9,4 +9,9 @@ namespace chaos {
 // options as session commands, bakes, writes, reads back. Returns the process exit code.
 int run_bake(int argc, char** argv, const PoseModelPaths& models);
 
+// chaos_app --eval <video> <project_dir> [--height <m>]
+// Like --bake without writing a clip: solves the session and prints
+// "frames: F skate_cm: X flips: N jitter_p95_deg: J". Returns the process exit code.
+int run_eval(int argc, char** argv, const PoseModelPaths& models);
+
 }  // namespace chaos

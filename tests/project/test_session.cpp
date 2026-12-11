@@ -35,3 +35,76 @@ TEST_CASE("bad session params are invalid_argument") {
   REQUIRE(reg.make("select_subject", "3 -1").error().code == chaos::Errc::invalid_argument);
   REQUIRE(reg.make("set_subject_height", "1.9").has_value());
 }
+
+TEST_CASE("set_contact round-trips through the command log") {
+  chaos::SessionModel m;
+  chaos::CommandStack stack;
+  REQUIRE(stack.execute(chaos::make_set_contact(m, {chaos::Foot::right, 4, 12, false})).has_value());
+  REQUIRE(stack.log().back() == "exec\tset_contact\tR 4 12 0");
+  REQUIRE(m.contact_overrides.size() == 1);
+
+  chaos::SessionModel fresh;
+  auto reg = chaos::make_session_registry(fresh);
+  chaos::CommandStack replayed;
+  REQUIRE(chaos::CommandStack::replay(stack.log(), reg, replayed).has_value());
+  REQUIRE(fresh.contact_overrides.size() == 1);
+  const auto& o = fresh.contact_overrides[0];
+  REQUIRE((o.foot == chaos::Foot::right && o.first == 4 && o.last == 12 && !o.planted));
+
+  REQUIRE(stack.undo().has_value());
+  REQUIRE(m.contact_overrides.empty());
+  REQUIRE(reg.make("set_contact", "L 9 4 1").error().code == chaos::Errc::invalid_argument);
+  REQUIRE(reg.make("set_contact", "X 1 2 1").error().code == chaos::Errc::invalid_argument);
+  REQUIRE(reg.make("set_contact", "L 1 2 2").error().code == chaos::Errc::invalid_argument);
+}
+
+TEST_CASE("set_full_body round-trips through the command log") {
+  chaos::SessionModel m;
+  chaos::CommandStack stack;
+  REQUIRE_FALSE(m.full_body);  // visible-only by default
+  REQUIRE(stack.execute(chaos::make_set_full_body(m, true)).has_value());
+  REQUIRE(m.full_body);
+  REQUIRE(stack.log().back() == "exec\tset_full_body\t1");
+  REQUIRE(stack.undo().has_value());
+  REQUIRE_FALSE(m.full_body);
+  REQUIRE(stack.redo().has_value());
+  chaos::SessionModel fresh;
+  auto reg = chaos::make_session_registry(fresh);
+  chaos::CommandStack replayed;
+  REQUIRE(chaos::CommandStack::replay(stack.log(), reg, replayed).has_value());
+  REQUIRE(fresh.full_body);
+}
+
+TEST_CASE("subject boxes: add replaces the same frame, clear undoes, both replay") {
+  chaos::SessionModel m;
+  chaos::CommandStack stack;
+  REQUIRE(stack.execute(chaos::make_add_subject_box(m, {4, {10, 20, 110, 220}})).has_value());
+  REQUIRE(stack.execute(chaos::make_add_subject_box(m, {0, {0, 0, 50, 50}})).has_value());
+  REQUIRE(stack.execute(chaos::make_add_subject_box(m, {4, {12, 20, 112, 220}})).has_value());
+  REQUIRE(m.subject_boxes.size() == 2);
+  CHECK(m.subject_boxes[0].frame == 0);  // kept sorted by frame
+  CHECK(m.subject_boxes[1].box[0] == 12);
+  CHECK(stack.log().back() == "exec\tadd_subject_box\t4 12 20 112 220");
+  REQUIRE(stack.execute(chaos::make_clear_subject_boxes(m)).has_value());
+  CHECK(m.subject_boxes.empty());
+  REQUIRE(stack.undo().has_value());
+  CHECK(m.subject_boxes.size() == 2);
+  chaos::SessionModel fresh;
+  auto reg = chaos::make_session_registry(fresh);
+  chaos::CommandStack replayed;
+  REQUIRE(chaos::CommandStack::replay(stack.log(), reg, replayed).has_value());
+  CHECK(fresh.subject_boxes.size() == 2);
+  CHECK(fresh.subject_boxes[1].box[0] == 12);
+}
+
+TEST_CASE("box_at interpolates between keyframes and is empty outside them") {
+  const std::vector<chaos::SubjectBox> keys{{2, {0, 0, 100, 100}}, {6, {40, 0, 140, 100}}};
+  CHECK_FALSE(chaos::box_at(keys, 1).has_value());
+  CHECK(chaos::box_at(keys, 2)->at(0) == 0);
+  CHECK(chaos::box_at(keys, 4)->at(0) == 20);
+  CHECK(chaos::box_at(keys, 6)->at(2) == 140);
+  CHECK_FALSE(chaos::box_at(keys, 7).has_value());
+  const std::vector<chaos::SubjectBox> one{{3, {1, 2, 3, 4}}};
+  CHECK(chaos::box_at(one, 3).has_value());
+  CHECK_FALSE(chaos::box_at(one, 4).has_value());
+}

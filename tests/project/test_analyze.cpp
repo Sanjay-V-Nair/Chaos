@@ -1,4 +1,6 @@
 #include "../media/synth_video.h"
+#include "../solve/synthetic_motion.h"
+#include "body3d/body_estimator.h"
 #include "codec/clip_v0.h"
 #include "project/analyze.h"
 
@@ -19,6 +21,12 @@ std::unique_ptr<chaos::PoseEstimator> cpu_estimator() {
   return std::move(*est);
 }
 
+chaos::BodyEstimator& body_estimator() {
+  static auto est = chaos::BodyEstimator::create(CHAOS_SAM3DB_DIR);
+  REQUIRE(est.has_value());
+  return **est;
+}
+
 fs::path synth_clip(int frames) {
   static int n = 0;
   fs::path p = fs::temp_directory_path() / ("chaos_an_" + std::to_string(::getpid()) + "_" + std::to_string(n++) + ".mp4");
@@ -36,6 +44,11 @@ chaos::Pose2D standing(float hip_x) {
   p.kp[25] = {hip_x + 20, 450, 0.9f};
   p.box = {hip_x - 50, 90, hip_x + 50, 460};
   p.box_score = 0.9f;
+  // 3D: the synthetic standing pose, shifted sideways with the box.
+  static const chaos::Pose2D stand = *chaos::test::make_motion(chaos::test::Motion::stand, 0.1, 1.75f, 0, 1).track[0];
+  p.has_3d = true;
+  p.kp3d = stand.kp3d;
+  for (auto& k : p.kp3d) k.x += hip_x / 300;
   return p;
 }
 }  // namespace
@@ -44,7 +57,7 @@ TEST_CASE("analyze synthetic clip: every frame, no people") {
   auto clip = synth_clip(10);
   auto est = cpu_estimator();
   chaos::Progress progress;
-  auto cache = chaos::analyze_video(clip, "0123456789abcdef", *est, progress);
+  auto cache = chaos::analyze_video(clip, "0123456789abcdef", *est, body_estimator(), progress);
   fs::remove(clip);
   REQUIRE(cache.has_value());
   REQUIRE(cache->source_hash == "0123456789abcdef");
@@ -57,12 +70,27 @@ TEST_CASE("analyze synthetic clip: every frame, no people") {
   REQUIRE(progress.fraction.load() == 1.0f);
 }
 
+TEST_CASE("analysis adds SAM 3D Body keypoints to confident boxes") {
+  auto est = cpu_estimator();
+  chaos::Progress progress;
+  auto cache = chaos::analyze_video(CHAOS_DEMO_IMAGE, "0123456789abcdef", *est, body_estimator(), progress);
+  REQUIRE(cache.has_value());
+  REQUIRE(cache->frames.size() == 1);
+  REQUIRE_FALSE(cache->frames[0].empty());
+  const chaos::Pose2D& p = cache->frames[0][0];
+  REQUIRE(p.box_score >= 0.5f);
+  REQUIRE(p.has_3d);
+  CHECK(p.kp3d[0].z > 0.5f);         // in front of the camera
+  CHECK(p.kp3d[0].y < p.kp3d[13].y);  // nose above left ankle (y down)
+  CHECK(cache->cuts.empty());
+}
+
 TEST_CASE("cancel stops within one frame and returns cancelled") {
   auto clip = synth_clip(10);
   auto est = cpu_estimator();
   chaos::Progress progress;
   progress.cancel = true;
-  auto cache = chaos::analyze_video(clip, "0123456789abcdef", *est, progress);
+  auto cache = chaos::analyze_video(clip, "0123456789abcdef", *est, body_estimator(), progress);
   fs::remove(clip);
   REQUIRE(cache.error().code == chaos::Errc::cancelled);
   REQUIRE(progress.fraction.load() < 1.0f);
@@ -80,10 +108,12 @@ TEST_CASE("bake with two people and no choice asks for one") {
   s.subject = chaos::SubjectChoice{0, 1};
   auto clip = chaos::bake_clip(cache, s);
   REQUIRE(clip.has_value());
-  REQUIRE(clip->joint_names.size() == 26);
-  REQUIRE(clip->joint_names[19] == "hip");
-  REQUIRE(clip->parents[19] == -1);
+  REQUIRE(clip->bone_names.size() == 22);
+  REQUIRE(clip->bone_names[0] == "Hips");
+  REQUIRE(clip->parents[0] == -1);
+  REQUIRE(clip->frames() == 1);
   REQUIRE(clip->meta.find("source_hash=0123456789abcdef\n") != std::string::npos);
+  REQUIRE(clip->meta.find("solver=phase2b\n") != std::string::npos);
 }
 
 TEST_CASE("bake is deterministic") {
@@ -93,4 +123,41 @@ TEST_CASE("bake is deterministic") {
   auto a = chaos::encode_clip_v0(chaos::bake_clip(cache, s).value()).value();
   auto b = chaos::encode_clip_v0(chaos::bake_clip(cache, s).value()).value();
   REQUIRE(a == b);
+}
+
+TEST_CASE("a still subject in a clip with other people gets a warning") {
+  chaos::DetectionCache cache{"0123456789abcdef", {0.0, 0.1}, {{standing(300), standing(900)}, {standing(305), standing(900)}}};
+  chaos::SessionModel s;
+  s.subject = chaos::SubjectChoice{0, 0};
+  CHECK_FALSE(chaos::still_subject_warning(cache, s).empty());
+  cache.times.push_back(0.2);
+  cache.frames[1][0] = standing(350);
+  cache.frames.push_back({standing(400), standing(900)});  // 100 px against a 370 px box: fine
+  CHECK(chaos::still_subject_warning(cache, s).empty());
+  cache.times.pop_back();
+  cache.frames.pop_back();
+  cache.frames[1][0] = standing(305);
+  cache.frames[0].pop_back();  // alone in the clip: nothing to confuse it with
+  cache.frames[1].pop_back();
+  s.subject.reset();
+  CHECK(chaos::still_subject_warning(cache, s).empty());
+}
+
+TEST_CASE("track_boxes adds a drawn-box detection with 2D and 3D, replacing an earlier one") {
+  auto est = cpu_estimator();
+  chaos::Progress progress;
+  auto cache = chaos::analyze_video(CHAOS_DEMO_IMAGE, "0123456789abcdef", *est, body_estimator(), progress);
+  REQUIRE(cache.has_value());
+  const auto box = cache->frames[0][0].box;
+  const std::vector<chaos::SubjectBox> keys{{0, box}};
+  auto once = chaos::track_boxes(CHAOS_DEMO_IMAGE, *cache, keys, *est, body_estimator(), progress);
+  REQUIRE(once.has_value());
+  REQUIRE(once->frames[0].size() == cache->frames[0].size() + 1);
+  const chaos::Pose2D& d = once->frames[0][0];
+  CHECK(d.box_score == chaos::kDrawnBoxScore);
+  CHECK(d.has_3d);
+  CHECK(d.kp[0].score > 0.3f);
+  auto twice = chaos::track_boxes(CHAOS_DEMO_IMAGE, *once, keys, *est, body_estimator(), progress);
+  REQUIRE(twice.has_value());
+  CHECK(twice->frames[0].size() == once->frames[0].size());
 }

@@ -31,3 +31,30 @@ file(GLOB_RECURSE _demo ${yolox_model_SOURCE_DIR}/output_pytorch.jpg)
 list(GET _rtm 0 CHAOS_RTMPOSE_ONNX)
 list(GET _yolox 0 CHAOS_YOLOX_ONNX)
 list(GET _demo 0 CHAOS_DEMO_IMAGE)  # 218×346, one skier, full body
+
+# SAM 3D Body (per-frame 3D body, spec §8.3), ONNX export by AmmarkoV/SAM3DBody-cpp. About 6.5 GB on disk, so it is
+# cached once per checkout in .models/ (git-ignored) instead of per build tree. SAM Licence: non-commercial use
+# accepted by the owner on 2026-12-11.
+set(_sam_url https://huggingface.co/AmmarkoV/SAM3DBody-cpp-onnx-models/resolve/main)
+set(CHAOS_SAM3DB_CACHE ${PROJECT_SOURCE_DIR}/.models/sam3db)
+set(CHAOS_SAM3DB_DIR ${CHAOS_SAM3DB_CACHE}/onnx)
+function(_chaos_sam_fetch name sha)
+  if(NOT EXISTS ${CHAOS_SAM3DB_CACHE}/${name})
+    message(STATUS "Downloading SAM 3D Body ${name}")
+    file(DOWNLOAD ${_sam_url}/${name}?download=true ${CHAOS_SAM3DB_CACHE}/${name}
+         EXPECTED_HASH SHA256=${sha} SHOW_PROGRESS)
+  endif()
+endfunction()
+_chaos_sam_fetch(SAM3DBody-cpp-onnx-models.zip cffaa7be5b75c12d98e8a812deac6af5f6cbe09302436978ecd407deae640c6a)
+_chaos_sam_fetch(backbone_fp32.onnx 9be9d7247020f63cf038b3c1e5b87ba5d75c40b3ab1dc328244a7a0540e51f5b)
+_chaos_sam_fetch(backbone_fp32.onnx.data f1ba0ccc5e0b4bb9a1e61521aa66e9be659dfef524630f5935cc2c6d899d1f9f)
+_chaos_sam_fetch(decoder_fp16.onnx c37e6b7c7328c89d69e67900d734a98ec600ff66c5f0757a434a127b646bf167)
+_chaos_sam_fetch(decoder_fp16.onnx.data ceee2cc6313dac633858b4580f072b431d196efcdd6e3edf1e795bbe9eab9418)
+if(NOT EXISTS ${CHAOS_SAM3DB_DIR}/body_model.lbs)
+  # Only the small files the engine uses; the bf16 (CUDA-only) graphs, their data, YOLO and correctives are skipped.
+  file(ARCHIVE_EXTRACT INPUT ${CHAOS_SAM3DB_CACHE}/SAM3DBody-cpp-onnx-models.zip DESTINATION ${CHAOS_SAM3DB_CACHE}
+       PATTERNS onnx/pipeline.gguf onnx/body_model.lbs onnx/keypoint_mapping.bin)
+endif()
+foreach(_f backbone_fp32.onnx backbone_fp32.onnx.data decoder_fp16.onnx decoder_fp16.onnx.data)
+  file(COPY_FILE ${CHAOS_SAM3DB_CACHE}/${_f} ${CHAOS_SAM3DB_DIR}/${_f} ONLY_IF_DIFFERENT)
+endforeach()
