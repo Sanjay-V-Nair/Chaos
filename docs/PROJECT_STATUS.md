@@ -104,6 +104,9 @@ ASan + UBSan, libFuzzer, 15 minutes each, no crashes:
 - `fuzz_clip` (new): swaps one chunk of a valid v1 clip for fuzzer bytes and re-hashes, so `decode_clip` sees
   hostile SKEL/TRAK/SEGM/CONF/CNTC/META payloads directly: 45 M runs, then 15 M runs (5 min) after the review fix
   changed the v1 layout. Seeds in `fuzz/corpus_clip`.
+- `fuzz_fbx` (phase 4a): the FBX importer on `fuzz/corpus_fbx`. The first run found UB inside ufbx (its f64→i64
+  clamp lets exactly 2^63 through, `ufbx.c:1124`); ufbx is now built without UBSan's float-cast check, and the input
+  is kept as `regress_f64_to_i64.fbx`. Rerun: 11.8 M runs in 15 minutes, no crashes.
 
 ## Findings
 

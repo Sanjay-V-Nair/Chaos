@@ -13,3 +13,8 @@ target_link_options(fuzz_detections PRIVATE -fsanitize=fuzzer)
 add_executable(fuzz_clip fuzz_clip.cpp)
 target_link_libraries(fuzz_clip PRIVATE chaos_codec)
 target_link_options(fuzz_clip PRIVATE -fsanitize=fuzzer)
+
+# FBX importer (ufbx plus our bone extraction).
+add_executable(fuzz_fbx fuzz_fbx.cpp)
+target_link_libraries(fuzz_fbx PRIVATE chaos_rig_import)
+target_link_options(fuzz_fbx PRIVATE -fsanitize=fuzzer)
