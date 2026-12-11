@@ -179,6 +179,24 @@ BoneMap map_bones(const Rig& rig) {
     m.cost[ci] = cost[ci * cols + static_cast<std::size_t>(col)];
     if (mapped && name_cost[ci * n + static_cast<std::size_t>(col)] > 0) m.ambiguous = true;
   }
+  // Names can invert a parent and child (AdvancedSkeleton's Shoulder is the upper arm); swap such pairs back.
+  auto is_ancestor = [&](int a, int b) {
+    for (int p = rig.parents[static_cast<std::size_t>(b)]; p >= 0; p = rig.parents[static_cast<std::size_t>(p)])
+      if (p == a) return true;
+    return false;
+  };
+  bool swapped = true;
+  for (int pass = 0; swapped && pass < kBoneCount; ++pass) {  // a pass per bone bounds any swap chain
+    swapped = false;
+    for (int c = 1; c < kBoneCount; ++c) {
+      auto& child = m.rig_bone[static_cast<std::size_t>(c)];
+      auto& parent = m.rig_bone[static_cast<std::size_t>(kBoneParents[static_cast<std::size_t>(c)])];
+      if (child < 0 || parent < 0 || !is_ancestor(child, parent)) continue;
+      std::swap(child, parent);
+      std::swap(m.cost[static_cast<std::size_t>(c)], m.cost[static_cast<std::size_t>(kBoneParents[static_cast<std::size_t>(c)])]);
+      m.ambiguous = swapped = true;
+    }
+  }
   for (const int core : {Hips, Head, LeftUpperArm, LeftLowerArm, RightUpperArm, RightLowerArm, LeftUpperLeg, LeftLowerLeg,
                          LeftFoot, RightUpperLeg, RightLowerLeg, RightFoot})
     if (m.rig_bone[static_cast<std::size_t>(core)] < 0) m.ambiguous = true;

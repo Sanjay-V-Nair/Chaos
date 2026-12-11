@@ -88,3 +88,18 @@ TEST_CASE("bone fixes override the automatic mapping", "[bonemap]") {
   const std::vector<BoneFix> unknown{{Head, "Tail"}};
   CHECK_FALSE(apply_fixes(automatic, r, unknown).has_value());
 }
+
+TEST_CASE("a mapping never puts a canonical child above its parent on the rig", "[bonemap]") {
+  // AdvancedSkeleton names the collarbone Scapula and the upper arm Shoulder.
+  const std::array<std::string, kBoneCount> advanced{
+      "Root_M", "Spine1_M", "Spine2_M", "Chest_M", "Neck_M", "Head_M", "Scapula_L", "Shoulder_L", "Elbow_L", "Wrist_L",
+      "Scapula_R", "Shoulder_R", "Elbow_R", "Wrist_R", "Hip_L", "Knee_L", "Ankle_L", "Toes_L", "Hip_R", "Knee_R",
+      "Ankle_R", "Toes_R"};
+  const Rig r = test::canonical_rig(advanced);
+  const BoneMap m = map_bones(r);
+  for (int b = 0; b < kBoneCount; ++b) {
+    INFO(kBoneNames[static_cast<std::size_t>(b)]);
+    CHECK(m.rig_bone[static_cast<std::size_t>(b)] == b);
+  }
+  CHECK(m.ambiguous);  // the upper arms are matched by shape, not name
+}
