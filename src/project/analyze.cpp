@@ -106,6 +106,7 @@ Result<SolvedClip> solve_session(const DetectionCache& cache, const SessionModel
   settings.height_m = session.subject_height_m;
   settings.contact_overrides = session.contact_overrides;
   settings.full_body = session.full_body;
+  settings.hold_deg = session.hold_deg;
   return solve_clip(cache.times, *track, cache.cuts, settings);
 }
 
@@ -128,9 +129,11 @@ Result<ClipV0> bake_clip(const DetectionCache& cache, const SessionModel& sessio
   clip.contacts = solved->contacts;
   char height[32];
   auto [end, ec] = std::to_chars(height, height + sizeof(height), session.subject_height_m);
+  char hold[32];
+  auto [hold_end, hold_ec] = std::to_chars(hold, hold + sizeof(hold), session.hold_deg);
   clip.meta = "tool=chaos-engine 0.1\nsource_hash=" + cache.source_hash + "\nsubject_height=" +
               std::string(height, end) + "\nrate_hz=" + std::to_string(std::lround(anim.rate_hz)) + "\nsolver=phase2b\nbody=" +
-              (session.full_body ? "full" : "visible") + "\n";
+              (session.full_body ? "full" : "visible") + "\nhold_deg=" + std::string(hold, hold_end) + "\n";
   return clip;
 }
 

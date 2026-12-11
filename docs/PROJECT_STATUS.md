@@ -22,7 +22,7 @@ Pipeline: decode (FFmpeg) → person boxes (YOLOX, HumanArt) → 2D joints (RTMP
   (`Unable to reach MTLCompilerService`) and model tests fail.
 - App: `build/release/src/app/chaos_app` (window). CLI:
   - `chaos_app --eval <video> <project_dir> [--height m] [--deep 1]` prints frames, skate, flips, jitter p95, shots, camera_moving.
-  - `chaos_app --bake <video> <project_dir> <out.chaos> [--subject i] [--height m] [--full-body 0|1] [--deep 1] [--box f,x1,y1,x2,y2]...`
+  - `chaos_app --bake <video> <project_dir> <out.chaos> [--subject i] [--height m] [--full-body 0|1] [--hold-deg 0..20] [--deep 1] [--box f,x1,y1,x2,y2]...`
 - Models download at configure time into `.models/` (git-ignored; SAM 3D Body is about 3 GB).
 - Sample clips: `SampleTests/test.mp4` (clean, the reference "good" clip), `SampleTests/BlackWidowTrim.mov`
   (inverted landing, hard), `SampleTests/test.mov` (Iron Man hover, flip, landing; hard).
@@ -58,6 +58,11 @@ Pipeline: decode (FFmpeg) → person boxes (YOLOX, HumanArt) → 2D joints (RTMP
   Clip meta records `body=visible|full`.
 - **Draw-a-box subject.** Video panel with a frame slider: click a detection to pick the subject on any frame,
   drag to draw the subject's box, "Track boxes" interpolates boxes between keys and runs 2D + 3D inside them.
+- **Hold still bones** (solve, after rotations). A bone that only sways for at least 1/3 s is held on its mean
+  pose: allowed sway 4° at confidence 1, wider when poorly seen (up to 16°); a slow sweep (halves differ by
+  more than half the limit) is kept as motion. Override per project: "Hold still (deg)" slider,
+  `set_hold_deg 0..20` (0 = off), `--hold-deg`; clip meta records `hold_deg=`. Fixes hand sway and the poorly seen right-leg wobble on
+  Landing.mp4.
 - **Still-subject warning** when the subject's box barely moves while other people are present (a statue or
   crew member was picked).
 

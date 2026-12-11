@@ -50,7 +50,63 @@ void rest_unseen_bones(BodyAnim& a) {
   }
 }
 
+Quat aligned(Quat q, Quat ref) {  // q or -q, whichever is on ref's side
+  return q.w * ref.w + q.x * ref.x + q.y * ref.y + q.z * ref.z < 0 ? Quat{-q.w, -q.x, -q.y, -q.z} : q;
+}
+
+Quat mean(std::span<const Quat> qs) {
+  Quat sum{0, 0, 0, 0};
+  for (Quat q : qs) {
+    q = aligned(q, qs[0]);
+    sum = {sum.w + q.w, sum.x + q.x, sum.y + q.y, sum.z + q.z};
+  }
+  return normalize(sum);
+}
+
 }  // namespace
+
+void hold_still_bones(BodyAnim& a, float hold_deg) {
+  if (hold_deg <= 0) return;
+  constexpr float kToRad = std::numbers::pi_v<float> / 180;
+  constexpr size_t kBlend = 3;
+  const size_t n = a.local.size();
+  const size_t min_run = std::max<size_t>(kBlend * 2 + 1, static_cast<size_t>(a.rate_hz / 3));
+  std::vector<size_t> shot_end(n, n);  // first frame of the next shot
+  for (size_t f = n; f-- > 0;)
+    shot_end[f] = f + 1 < n && std::find(a.cuts.begin(), a.cuts.end(), static_cast<int>(f + 1)) == a.cuts.end()
+                      ? shot_end[f + 1]
+                      : f + 1;
+  for (int b = 0; b < kBoneCount; ++b) {
+    std::vector<Quat> q(n);
+    for (size_t f = 0; f < n; ++f) q[f] = a.local[f][b];
+    const auto limit = [&](size_t f) { return hold_deg * kToRad / std::clamp(a.confidence[f][b], 0.25f, 1.0f); };
+    for (size_t i = 0; i < n;) {
+      Quat m = q[i];
+      size_t j = i + 1;
+      for (; j < shot_end[i]; ++j) {
+        const Quat next = mean(std::span(q).subspan(i, j - i + 1));
+        if (angle_between(next, q[j]) > limit(j)) break;
+        m = next;
+      }
+      const size_t len = j - i, half = len / 2;
+      bool still = len >= min_run;
+      for (size_t k = i; still && k < j; ++k) still = angle_between(m, q[k]) <= limit(k);
+      still = still && angle_between(mean(std::span(q).subspan(i, half)), mean(std::span(q).subspan(i + half, len - half))) <
+                           0.5f * limit(i);
+      if (!still) {
+        ++i;
+        continue;
+      }
+      for (size_t k = i; k < j; ++k) {  // blend over the run's first and last frames
+        const float w = std::min(1.0f, static_cast<float>(std::min(k - i, j - 1 - k) + 1) / (kBlend + 1));
+        const Quat r = aligned(q[k], m);
+        a.local[k][b] = normalize(Quat{(1 - w) * r.w + w * m.w, (1 - w) * r.x + w * m.x, (1 - w) * r.y + w * m.y,
+                                       (1 - w) * r.z + w * m.z});
+      }
+      i = j;
+    }
+  }
+}
 
 Result<SolvedClip> solve_clip(std::span<const double> times, std::span<const std::optional<Pose2D>> track,
                               std::span<const int> cuts, const SolveSettings& s) {
@@ -58,6 +114,7 @@ Result<SolvedClip> solve_clip(std::span<const double> times, std::span<const std
   if (!lifted) return std::unexpected(lifted.error());
   auto anim = solve_rotations(*lifted, s.height_m);
   if (!anim) return std::unexpected(anim.error());
+  hold_still_bones(*anim, s.hold_deg);
   Contacts contacts = detect_contacts(*anim, s.height_m, s.contact_overrides);
   if (!s.full_body)
     for (size_t f = 0; f < contacts.size(); ++f) {

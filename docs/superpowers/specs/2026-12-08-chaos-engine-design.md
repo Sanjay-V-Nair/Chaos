@@ -160,6 +160,7 @@ A project folder holds: source references (path + content hash), cached network 
 5. Filter: zero-lag 2nd-order Butterworth ~6 Hz on 3D positions (design cutoff corrected by 0.802). Hands and feet higher. Per shot.
 6. Bone lengths: median per bone over the clip, rescaled to the subject height; rebuild root-to-tip.
 7. Rotations: swing from bone direction, twist from a third point (limb plane, hip/shoulder line), swing-twist decomposition, per-axis joint limits. Carry the previous twist when a limb straightens.
+7a. Hold still bones: where a bone only sways (a run of at least 1/3 s, per shot, staying within 4° / confidence of its mean pose, with its two halves less than half that apart so a slow sweep is kept), hold it on the mean pose, blended over 3 frames. Removes hand sway and the wobble of poorly seen limbs. The 4° is a per-project setting (`set_hold_deg`, 0–20°, 0 = off), recorded as `hold_deg=` in the clip meta.
 8. Root motion: hip displacement plus planted-foot pinning.
 9. Contacts: ankle/toe speed and height thresholds with hysteresis and minimum duration; user-editable.
 10. Foot lock: analytic two-bone IK with pole from the tracked knee, blended at contact edges.

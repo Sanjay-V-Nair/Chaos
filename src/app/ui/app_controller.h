@@ -36,6 +36,7 @@ class AppController {
   void cancel_analysis();
   void select_subject(SubjectChoice c);  // command, then re-bake
   void set_subject_height(float metres);  // command, then re-bake
+  void set_hold_deg(float deg);           // command, then re-bake
   void set_contact(ContactOverride o);    // command, then re-bake
   void undo();
   void redo();

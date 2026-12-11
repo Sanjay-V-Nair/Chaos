@@ -118,6 +118,29 @@ class SetFullBody : public Command {
   bool new_, old_ = false;
 };
 
+class SetHoldDeg : public Command {
+ public:
+  SetHoldDeg(SessionModel& m, float deg) : m_(m), new_(deg) {}
+  std::string_view name() const override { return "set_hold_deg"; }
+  std::string params() const override {
+    char buf[32];
+    auto [p, ec] = std::to_chars(buf, buf + sizeof(buf), new_);
+    return std::string(buf, p);
+  }
+  Result<void> apply() override {
+    if (!(new_ >= 0 && new_ <= kMaxHoldDeg))
+      return std::unexpected(make_error(Errc::invalid_argument, "hold limit must be between 0 and 20 degrees"));
+    old_ = m_.hold_deg;
+    m_.hold_deg = new_;
+    return {};
+  }
+  void revert() override { m_.hold_deg = old_; }
+
+ private:
+  SessionModel& m_;
+  float new_, old_ = kHoldDeg;
+};
+
 // Replaces the whole box list; old list kept for undo.
 class SetSubjectBoxes : public Command {
  public:
@@ -170,6 +193,7 @@ std::optional<std::array<float, 4>> box_at(std::span<const SubjectBox> keys, std
 }
 
 std::unique_ptr<Command> make_set_full_body(SessionModel& m, bool on) { return std::make_unique<SetFullBody>(m, on); }
+std::unique_ptr<Command> make_set_hold_deg(SessionModel& m, float deg) { return std::make_unique<SetHoldDeg>(m, deg); }
 
 std::unique_ptr<Command> make_set_contact(SessionModel& m, ContactOverride o) {
   return std::make_unique<SetContact>(m, o);
@@ -239,6 +263,11 @@ CommandRegistry make_session_registry(SessionModel& m) {
   reg.add("set_full_body", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
     if (params != "0" && params != "1") return bad("set_full_body", params);
     return make_set_full_body(m, params == "1");
+  });
+  reg.add("set_hold_deg", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
+    float v = 0;
+    if (!parse_whole(params, v) || !(v >= 0 && v <= kMaxHoldDeg)) return bad("set_hold_deg", params);
+    return make_set_hold_deg(m, v);
   });
   return reg;
 }

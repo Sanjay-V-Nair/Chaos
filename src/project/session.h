@@ -6,6 +6,7 @@
 #include "command/command_stack.h"
 #include "pose2d/subject_track.h"
 #include "solve/contact_types.h"
+#include "solve/solve_clip.h"
 
 #include <array>
 #include <cstdint>
@@ -29,8 +30,9 @@ struct SessionModel {
   float subject_height_m = 1.75f;
   std::optional<SubjectChoice> subject;
   std::vector<ContactOverride> contact_overrides;  // applied in order after detection
-  bool full_body = false;
-  std::vector<SubjectBox> subject_boxes;  // sorted by frame, at most one per frame  // false: only bones seen in the video move; true: unseen parts keep the network's guess
+  bool full_body = false;  // false: only bones seen in the video move; true: unseen parts keep the network's guess
+  std::vector<SubjectBox> subject_boxes;  // sorted by frame, at most one per frame
+  float hold_deg = kHoldDeg;              // 0..kMaxHoldDeg; 0 turns holding still bones off
 };
 
 // "set_subject_height", params e.g. "1.82"
@@ -43,6 +45,8 @@ std::unique_ptr<Command> make_clear_subject(SessionModel& m);
 std::unique_ptr<Command> make_set_contact(SessionModel& m, ContactOverride o);
 // "set_full_body", params "0" or "1"
 std::unique_ptr<Command> make_set_full_body(SessionModel& m, bool on);
+// "set_hold_deg", params e.g. "6"; 0..kMaxHoldDeg
+std::unique_ptr<Command> make_set_hold_deg(SessionModel& m, float deg);
 // "add_subject_box", params "<frame> <x1> <y1> <x2> <y2>"; replaces a box on the same frame
 std::unique_ptr<Command> make_add_subject_box(SessionModel& m, SubjectBox b);
 // "clear_subject_boxes", no params

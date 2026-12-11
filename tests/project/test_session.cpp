@@ -75,6 +75,27 @@ TEST_CASE("set_full_body round-trips through the command log") {
   REQUIRE(fresh.full_body);
 }
 
+TEST_CASE("set_hold_deg round-trips through the command log and rejects out-of-range values") {
+  chaos::SessionModel m;
+  chaos::CommandStack stack;
+  REQUIRE(m.hold_deg == chaos::kHoldDeg);
+  REQUIRE(stack.execute(chaos::make_set_hold_deg(m, 8.5f)).has_value());
+  REQUIRE(m.hold_deg == 8.5f);
+  REQUIRE(stack.log().back() == "exec\tset_hold_deg\t8.5");
+  REQUIRE(stack.undo().has_value());
+  REQUIRE(m.hold_deg == chaos::kHoldDeg);
+  REQUIRE(stack.redo().has_value());
+  chaos::SessionModel fresh;
+  auto reg = chaos::make_session_registry(fresh);
+  chaos::CommandStack replayed;
+  REQUIRE(chaos::CommandStack::replay(stack.log(), reg, replayed).has_value());
+  REQUIRE(fresh.hold_deg == 8.5f);
+  REQUIRE(reg.make("set_hold_deg", "0").has_value());  // 0 turns holding off
+  for (const char* p : {"-1", "21", "abc", ""})
+    REQUIRE(reg.make("set_hold_deg", p).error().code == chaos::Errc::invalid_argument);
+  REQUIRE_FALSE(stack.execute(chaos::make_set_hold_deg(m, 25)).has_value());
+}
+
 TEST_CASE("subject boxes: add replaces the same frame, clear undoes, both replay") {
   chaos::SessionModel m;
   chaos::CommandStack stack;

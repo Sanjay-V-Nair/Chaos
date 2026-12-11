@@ -114,6 +114,7 @@ TEST_CASE("bake with two people and no choice asks for one") {
   REQUIRE(clip->frames() == 1);
   REQUIRE(clip->meta.find("source_hash=0123456789abcdef\n") != std::string::npos);
   REQUIRE(clip->meta.find("solver=phase2b\n") != std::string::npos);
+  REQUIRE(clip->meta.find("hold_deg=4\n") != std::string::npos);
 }
 
 TEST_CASE("bake is deterministic") {

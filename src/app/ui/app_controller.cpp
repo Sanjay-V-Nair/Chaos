@@ -210,6 +210,11 @@ void AppController::set_subject_height(float metres) {
   after_command(model_.project->commands().execute(make_set_subject_height(model_.project->session(), metres)));
 }
 
+void AppController::set_hold_deg(float deg) {
+  if (!model_.project || refuse_if_busy()) return;
+  after_command(model_.project->commands().execute(make_set_hold_deg(model_.project->session(), deg)));
+}
+
 void AppController::set_contact(ContactOverride o) {
   if (!model_.project || refuse_if_busy()) return;
   after_command(model_.project->commands().execute(make_set_contact(model_.project->session(), o)));

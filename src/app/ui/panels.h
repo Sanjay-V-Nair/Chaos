@@ -48,6 +48,7 @@ class Panels {
   std::array<char, 128> export_name_{"take1"};
   std::array<char, 1024> chaos_path_{};
   float height_m_ = 1.75f;
+  float hold_deg_ = kHoldDeg;
 };
 
 // Lines for the current playback frame of model.clip, plus the ground grid.

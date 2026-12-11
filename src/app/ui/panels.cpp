@@ -110,6 +110,11 @@ void Panels::subject_panel(const AppModel& model, AppController& controller) {
     if (!ImGui::IsAnyItemActive()) height_m_ = model.project->session().subject_height_m;
     ImGui::SliderFloat("Height (m)", &height_m_, 0.5f, 2.5f, "%.2f");
     if (ImGui::IsItemDeactivatedAfterEdit()) controller.set_subject_height(height_m_);
+    if (!ImGui::IsAnyItemActive()) hold_deg_ = model.project->session().hold_deg;
+    ImGui::SliderFloat("Hold still (deg)", &hold_deg_, 0, kMaxHoldDeg, "%.1f");
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Bones that only sway less than this are held still.\nWider for poorly seen bones. 0 = off.");
+    if (ImGui::IsItemDeactivatedAfterEdit()) controller.set_hold_deg(hold_deg_);
   } else {
     ImGui::TextDisabled("Analyse a video first");
   }

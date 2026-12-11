@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <cstring>
 
 using namespace chaos;
@@ -71,4 +72,75 @@ TEST_CASE("visible-only: unseen legs rest and never plant; full body keeps them"
   float most = 0;
   for (const auto& q : all.anim.local) most = std::max(most, angle_between(q[LeftLowerLeg], Quat{}));
   CHECK(most > 0.2f);  // the knee bends in the walk
+}
+
+namespace {
+// 60 frames at 30 Hz; bone b sits at a fixed pose turned by deg(f) degrees about z, every bone seen at conf.
+template <class Deg> BodyAnim swaying(Bone b, Deg deg, float conf) {
+  BodyAnim a;
+  a.local.assign(60, {});
+  a.confidence.assign(60, {});
+  for (size_t f = 0; f < 60; ++f) {
+    a.confidence[f].fill(1.0f);
+    a.confidence[f][b] = conf;
+    a.local[f][b] = axis_angle({1, 0, 0}, 0.6f) * axis_angle({0, 0, 1}, deg(static_cast<float>(f)) * 3.14159265f / 180);
+  }
+  return a;
+}
+bool held(const BodyAnim& a, Bone b) {  // frames past the blend all sit on one pose
+  for (size_t f = 4; f < 56; ++f)
+    if (angle_between(a.local[f][b], a.local[30][b]) > 1e-3f) return false;
+  return true;
+}
+bool untouched(const BodyAnim& a, const BodyAnim& before, Bone b) {
+  for (size_t f = 0; f < a.local.size(); ++f)
+    if (angle_between(a.local[f][b], before.local[f][b]) > 1e-4f) return false;
+  return true;
+}
+}  // namespace
+
+TEST_CASE("hold_still_bones: a small sway is held on one pose without a pop") {
+  const auto before = swaying(LeftHand, [](float f) { return 2 * std::sin(0.7f * f); }, 1.0f);
+  BodyAnim a = before;
+  hold_still_bones(a);
+  CHECK(held(a, LeftHand));
+  for (size_t f = 1; f < 60; ++f) CHECK(angle_between(a.local[f - 1][LeftHand], a.local[f][LeftHand]) < 0.1f);
+}
+
+TEST_CASE("hold_still_bones: a slow sweep is real motion and is kept") {
+  const auto before = swaying(LeftHand, [](float f) { return 0.5f * f; }, 1.0f);
+  BodyAnim a = before;
+  hold_still_bones(a);
+  CHECK(untouched(a, before, LeftHand));
+}
+
+TEST_CASE("hold_still_bones: a poorly seen wobble is held, the same wobble well seen is kept") {
+  const auto wobble = [](float f) { return 6 * std::sin(0.9f * f); };
+  BodyAnim dim = swaying(RightLowerLeg, wobble, 0.4f);
+  hold_still_bones(dim);
+  CHECK(held(dim, RightLowerLeg));
+  const auto before = swaying(RightLowerLeg, wobble, 1.0f);
+  BodyAnim clear = before;
+  hold_still_bones(clear);
+  CHECK(untouched(clear, before, RightLowerLeg));
+}
+
+TEST_CASE("hold_still_bones: a hold does not reach across a cut") {
+  const auto before = swaying(LeftHand, [](float f) { return f < 30 ? 0.0f : 3.0f; }, 1.0f);
+  BodyAnim a = before;
+  a.cuts = {30};
+  hold_still_bones(a);
+  CHECK(untouched(a, before, LeftHand));
+}
+
+TEST_CASE("hold_still_bones: the limit can be widened or turned off") {
+  const auto wobble = [](float f) { return 6 * std::sin(0.9f * f); };
+  const auto before = swaying(RightLowerLeg, wobble, 1.0f);
+  BodyAnim wide = before;
+  hold_still_bones(wide, 8);
+  CHECK(held(wide, RightLowerLeg));
+  const auto sway = swaying(LeftHand, [](float f) { return 2 * std::sin(0.7f * f); }, 1.0f);
+  BodyAnim off = sway;
+  hold_still_bones(off, 0);
+  CHECK(untouched(off, sway, LeftHand));
 }
