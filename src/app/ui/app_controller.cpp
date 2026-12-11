@@ -237,7 +237,7 @@ void AppController::export_clip(std::string_view name) {
   }
   if (name.empty() || name.front() == '.' || name.find_first_of("/\\") != std::string_view::npos)
     return report(make_error(Errc::invalid_argument, "export name must be a plain file name"));
-  auto bytes = encode_clip_v0(*model_.clip);
+  auto bytes = encode_clip(*model_.clip);
   if (!bytes) return report(bytes.error());
   const auto path = model_.project->export_path(name);
   if (auto r = write_file_atomic(path, *bytes); !r) return report(r.error());
@@ -247,7 +247,7 @@ void AppController::export_clip(std::string_view name) {
 void AppController::open_chaos(const std::filesystem::path& file) {
   auto bytes = read_file(file);
   if (!bytes) return report(bytes.error());
-  auto clip = decode_clip_v0(*bytes);
+  auto clip = decode_clip(*bytes);
   if (!clip) return report(clip.error());
   model_.clip = std::move(*clip);
   model_.playback = {};

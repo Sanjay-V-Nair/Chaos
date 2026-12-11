@@ -1,7 +1,7 @@
 #include "../media/synth_video.h"
 #include "../solve/synthetic_motion.h"
 #include "body3d/body_estimator.h"
-#include "codec/clip_v0.h"
+#include "codec/clip_codec.h"
 #include "project/analyze.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -121,8 +121,8 @@ TEST_CASE("bake is deterministic") {
   chaos::DetectionCache cache{"0123456789abcdef", {0.0, 0.1, 0.2}, {{standing(300)}, {}, {standing(310)}}};
   chaos::SessionModel s;
   s.subject_height_m = 1.6f;
-  auto a = chaos::encode_clip_v0(chaos::bake_clip(cache, s).value()).value();
-  auto b = chaos::encode_clip_v0(chaos::bake_clip(cache, s).value()).value();
+  auto a = chaos::encode_clip(chaos::bake_clip(cache, s).value()).value();
+  auto b = chaos::encode_clip(chaos::bake_clip(cache, s).value()).value();
   REQUIRE(a == b);
 }
 

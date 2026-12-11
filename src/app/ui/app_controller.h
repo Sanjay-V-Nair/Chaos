@@ -41,7 +41,7 @@ class AppController {
   void undo();
   void redo();
   void export_clip(std::string_view name);  // write_file_atomic to the project's export_path
-  void open_chaos(const std::filesystem::path& file);  // decode_clip_v0 into model.clip
+  void open_chaos(const std::filesystem::path& file);  // decode_clip (codec v1) into model.clip
   void set_playback(const Playback& pb) { model_.playback = pb; }  // play/pause, scrub, speed
   void tick(double dt_s);  // advances playback, joins a finished worker, applies its result
 

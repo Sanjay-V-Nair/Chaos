@@ -6,7 +6,6 @@ add_executable(chaos_tests
   core/test_math.cpp
   codec/test_container_write.cpp
   codec/test_container_read.cpp
-  codec/test_clip_v0.cpp
   codec/test_quantize.cpp
   codec/test_error_metric.cpp
   codec/test_clip_codec.cpp

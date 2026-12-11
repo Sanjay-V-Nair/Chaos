@@ -65,40 +65,82 @@ Payloads are defined in later versions; this table fixes only names and critical
 | `TRAK` | yes | Track classes (default / constant / animated) and constant values |
 | `SEGM` | yes | Codec version, per-segment bit-rate tables, ranges, packed samples |
 | `CNTC` | no | Per-frame foot and hand contact bits |
+| `CONF` | no | Per-frame, per-bone confidence (u8) |
 | `EVNT` | no | Timeline events (prop attach/detach, VFX, SFX ids) |
 | `META` | no | Source timebase and per-frame timestamps, tool version, settings hash |
 | `RIGS` | no | The user's FBX rig, the motion re-solved in that rig's bone space, and the bone map to the canonical skeleton |
 
-## v0 payloads (development only)
+## v1 payloads (codec v1)
 
-Phase 2 stores a skeleton, a root track and local bone rotations. These payloads are not supported by any released reader; phase 3 replaces them with codec v1 and its own version number. Phase 1 files (SKEL layout 0, joint positions) fail with `unsupported_version`: re-bake them. All integers and floats little-endian.
+Codec v1 is the first released payload version; every later reader decodes it. Files with `SEGM` codec 0 (the
+development-only v0 raw floats) fail with `unsupported_version`: re-bake them from their projects. All integers and
+floats little-endian.
 
-`SKEL` (critical):
+`SKEL` (critical): unchanged from v0.
 
 | Size | Field |
 |---|---|
 | 2 | u16 layout = 1 |
-| 2 | u16 bone count B |
+| 2 | u16 bone count B, 1..1024 |
 | per bone | u16 name length, name bytes (UTF-8), i16 parent (-1 = root), 3 × f32 bind offset from the parent, metres |
 
-Every parent is -1 or an earlier bone (parents come before children), else `invalid_argument`. The Phase 2 solver writes 22 bones with Unity Humanoid names (Hips first); a root bone's offset is its bind-pose position.
+Every parent is -1 or an earlier bone. Bone 0's translation per frame is the root track; any other root bone sits
+at its bind offset.
+
+`TRAK` (critical): track classes. Tracks are each bone's rotation (0..B−1), then the root translation (B).
+
+| Size | Field |
+|---|---|
+| 2 | u16 layout = 1 |
+| 2 | u16 bone count, equal to SKEL's |
+| per track | u8 class: 0 default (identity rotation / zero translation), 1 constant, 2 animated; class 1 adds 3 × f32 value |
+
+Rotations are stored as x, y, z of the unit quaternion with the sign chosen so w ≥ 0; a reader rebuilds
+w = sqrt(max(0, 1 − x² − y² − z²)) and normalizes.
 
 `SEGM` (critical):
 
 | Size | Field |
 |---|---|
-| 2 | u16 codec version = 0 (raw floats) |
-| 4 | u32 frame count F |
+| 2 | u16 codec version = 1 |
+| 4 | u32 frame count F; F × B ≤ 2^24 |
 | 8 | f64 sample rate, Hz (> 0) |
 | 8 | f64 time of frame 0, seconds |
-| per frame | 3 × f32 root position (metres, Y up), then per bone 4 × f32 local rotation (w, x, y, z) + f32 confidence |
+| 2 | u16 animated track count A, equal to TRAK's class-2 count |
+| 4 | u32 segment count S = ceil(F / 16) |
+| A × 24 | per animated track (TRAK order), per component x, y, z: f32 clip-range min, f32 extent (≥ 0) |
+| S × 4 | u32 segment offsets from the start of segment data, non-decreasing, each ≤ the data size |
+| rest | segment data |
 
-The payload is exactly 22 + F·(12 + 20·B) bytes. Every float is finite and every quaternion has |1 − ‖q‖| ≤ 0.001, else `invalid_argument`. Frame f is at start + f / rate.
+Segment k covers frames [16k, min(16k + 16, F)). It holds:
 
-`CNTC` (ancillary): u32 frame count (must equal SEGM's F), then one byte per frame: bit 0 left foot planted, bit 1 right foot planted.
+1. ceil(A / 2) bytes of bit-rate indices, 4 bits per animated track, low nibble first.
+2. Per animated track: rate index 0 → 3 × u16 values; index 1..14 → 3 × u8 segment-range min then 3 × u8 extent;
+   index 15 → nothing.
+3. Bit-packed samples, least-significant bit first, track-major then frame then x, y, z, padded to a byte. Index 0
+   tracks have no samples.
 
-`META` (ancillary): UTF-8 `key=value` lines. The Phase 2 bake writes `tool`, `source_hash`, `subject_height`, `rate_hz` and `solver=phase2`.
+Bit-rate index → bits: 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 23.
 
-## Reference file
+- Segment range (indices 1..14): min = clip min + q_min / 255 × clip extent; extent = q_ext / 255 × clip extent.
+- Index 0: the whole segment takes value = clip min + q / 65535 × clip extent.
+- Index 15: samples quantize within the clip range.
+- A sample q of b bits decodes to range min + q / (2^b − 1) × range extent.
+
+The encoder chooses indices so every bone's three virtual vertices (0.03 m along its local axes) stay within
+0.0001 m (0.01 cm) of their raw object-space positions, and checks the decoded result before writing.
+
+`CONF` (ancillary): u32 F, u16 B, then F × B u8 confidences (value × 255, rounded; 0..1). Absent: confidence 1.
+
+`CNTC` (ancillary): u32 frame count (must equal SEGM's F), then one byte per frame: bit 0 left foot planted, bit 1
+right foot planted.
+
+`META` (ancillary): UTF-8 `key=value` lines: `tool`, `source_hash`, `subject_height`, `rate_hz`, `solver`, `body`,
+`hold_deg`.
+
+## Reference files
+
+`tests/codec/golden/clip_v1.chaos` (896 bytes) is a codec v1 clip (4 bones, 20 frames) written by the test "v1 golden decodes and re-encodes byte-for-byte"; every reader must decode it.
+
 
 `tests/codec/golden/two_chunks.chaos` (160 bytes) holds a critical `SKEL` chunk with payload `abc`, an ancillary `META` chunk with payload bytes 0–19, and the `END ` chunk.

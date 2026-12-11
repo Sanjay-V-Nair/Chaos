@@ -1,5 +1,6 @@
 #include "app/ui/app_controller.h"
-#include "codec/clip_v0.h"
+#include "codec/clip_codec.h"
+#include "codec/error_metric.h"
 #include "../media/synth_video.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -45,7 +46,7 @@ TEST_CASE("frame_at picks the last frame at or before t") {
   CHECK(clip_end_s(clip) == 0.7);
 }
 
-TEST_CASE("controller bakes, exports and re-opens identically") {
+TEST_CASE("controller bakes, exports and re-opens within 0.01 cm") {
   const fs::path dir = fresh_dir("chaos_ctrl_bake");
   AppModel model;
   AppController c(model, kModels);
@@ -59,7 +60,11 @@ TEST_CASE("controller bakes, exports and re-opens identically") {
   c.export_clip("a");
   c.open_chaos(model.project->export_path("a"));
   REQUIRE(model.clip);
-  CHECK(*model.clip == baked);
+  CHECK(model.clip->bone_names == baked.bone_names);
+  REQUIRE(model.clip->frames() == baked.frames());
+  std::vector<float> err(baked.parents.size());
+  bone_errors(baked, model.clip->root, model.clip->rotations, 0, baked.frames(), 0.03f, err);
+  for (float e : err) CHECK(e <= 1e-4f);
   CHECK(model.status.find("error") == std::string::npos);
 }
 

@@ -1,6 +1,6 @@
 #include "app/bake_cli.h"
 
-#include "codec/clip_v0.h"
+#include "codec/clip_codec.h"
 #include "core/file_io.h"
 #include "project/analyze.h"
 #include "project/project.h"
@@ -131,14 +131,14 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
   auto clip = bake_clip(*p.detections(), p.session());
   if (!clip) return fail(clip.error());
   if (auto w = still_subject_warning(*p.detections(), p.session()); !w.empty()) std::printf("warning: %s\n", w.c_str());
-  auto bytes = encode_clip_v0(*clip);
+  auto bytes = encode_clip(*clip);
   if (!bytes) return fail(bytes.error());
   if (auto r = write_file_atomic(out, *bytes); !r) return fail(r.error());
   if (auto r = p.save(); !r) return fail(r.error());
 
   auto back = read_file(out);
   if (!back) return fail(back.error());
-  auto decoded = decode_clip_v0(*back);
+  auto decoded = decode_clip(*back);
   if (!decoded) return fail(decoded.error());
   std::printf("frames: %zu joints: %zu\n", decoded->frames(), decoded->bone_names.size());
   return 0;

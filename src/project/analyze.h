@@ -1,7 +1,7 @@
 #pragma once
 
 #include "body3d/body_estimator.h"
-#include "codec/clip_v0.h"
+#include "codec/clip_codec.h"
 #include "solve/solve_clip.h"
 #include "pose2d/detections_io.h"
 #include "pose2d/pose_estimator.h"

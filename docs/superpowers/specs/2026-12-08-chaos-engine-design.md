@@ -232,6 +232,7 @@ UI: a per-frame score timeline, coloured good to bad, so weak frames stand out f
 | `TRAK` | yes | Track classes (default / constant / animated) and constant values |
 | `SEGM` | yes | Codec version, per-segment bit-rate tables, ranges, packed samples |
 | `CNTC` | no | Per-frame foot and hand contact bits |
+| `CONF` | no | Per-frame, per-bone confidence, one byte each (added in phase 3) |
 | `EVNT` | no | Timeline events (prop attach/detach, VFX, SFX ids) |
 | `META` | no | Source timebase and per-frame pts, tool version, settings hash |
 | `RIGS` | no | **Option C:** the user's FBX rig (bone names, parents, bind pose) and the same motion re-solved in that rig's bone space, plus the bone map to the canonical skeleton |
@@ -244,6 +245,7 @@ A reader that ignores `RIGS` gets canonical, reusable motion. A reader that unde
 - Segments of ~16 samples, range-reduced per segment.
 - Variable bit rate per track per segment (0, 3–16, 23 bits), chosen greedily leaves-to-root against object-space virtual-vertex error ≤ 0.01 cm.
 - v0 (phase 1) stores raw float samples; the real codec lands in phase 3 with a new codec version number. ACL is used in tests as the size and error reference.
+- Codec v1 (phase 3) settings: error bound 0.01 cm at virtual vertices 3 cm along each bone's axes (ACL's defaults, in metres). Rotations stored as x, y, z with w ≥ 0. A track is constant or default when holding it moves its farthest descendant vertex by at most a tenth of the bound. Segment ranges are 8-bit fractions of the clip range; rate 0 keeps one 16-bit value per segment; rate 23 uses the clip range. The greedy pass repeats until no bone needs a bump, and the encoder decodes its own output: any segment still over the bound gets its failing chains at 23 bits. Byte layout: `docs/format/chaos-container.md`, "v1 payloads".
 - Version policy: v0 is development-only; files from it are re-baked from their projects, not supported by readers. From codec v1 on, every reader decodes every released codec version.
 - Layout keeps per-segment random access, so a reader can either decode at import or sample at play time; the Unity plugin chooses later.
 
@@ -337,3 +339,4 @@ All module boundaries return `std::expected<T, chaos::Error>`. No exceptions cro
 - Scale from rig, else user-entered height (default 1.75 m).
 - Solver over 30-frame sliding windows; DTW only for non-frame-locked comparisons.
 - Codec v0 not supported after phase 3; every later version supported forever.
+- Codec v1: ACL's default error settings; confidence moved to an ancillary `CONF` chunk as u8; frames × bones ≤ 2^24 per clip (made in phase 3).

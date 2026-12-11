@@ -1,18 +1,18 @@
-#include "codec/clip_v0.h"
+#include "codec/clip_codec.h"
 #include "codec/container.h"
 
 #include <array>
 #include <cstdlib>
 
 namespace {
-constexpr std::array<chaos::FourCC, 7> kKnown{chaos::fourcc("SKEL"), chaos::fourcc("TRAK"), chaos::fourcc("SEGM"),
+constexpr std::array<chaos::FourCC, 8> kKnown{chaos::fourcc("SKEL"), chaos::fourcc("TRAK"), chaos::fourcc("SEGM"),
                                               chaos::fourcc("CNTC"), chaos::fourcc("EVNT"), chaos::fourcc("META"),
-                                              chaos::fourcc("RIGS")};
+                                              chaos::fourcc("RIGS"), chaos::fourcc("CONF")};
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const unsigned char* data, size_t size) {
   std::span<const std::byte> file(reinterpret_cast<const std::byte*>(data), size);
-  (void)chaos::decode_clip_v0(file);  // must never crash, whatever the bytes
+  (void)chaos::decode_clip(file);  // must never crash, whatever the bytes
   auto r = chaos::parse_container(file, kKnown);
   if (!r) return 0;
   for (const auto& c : r->chunks) {

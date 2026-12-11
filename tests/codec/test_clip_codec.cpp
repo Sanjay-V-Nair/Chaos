@@ -2,10 +2,12 @@
 #include "codec/clip_codec.h"
 #include "codec/container.h"
 #include "codec/error_metric.h"
+#include "core/file_io.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <string>
 
@@ -172,3 +174,39 @@ TEST_CASE("a root travelling 50 m stays within 0.01 cm", "[codec]") {
   check_round_trip(c);
 }
 
+
+namespace {
+// Fixed 4-bone, 20-frame clip for the golden file: literal values only, so it never changes.
+Clip golden_clip() {
+  Clip c;
+  c.bone_names = {"Hips", "Spine", "LeftLeg", "RightLeg"};
+  c.parents = {-1, 0, 0, 0};
+  c.offsets = {{0, 0.9f, 0}, {0, 0.1f, 0}, {0.1f, -0.05f, 0}, {-0.1f, -0.05f, 0}};
+  c.rate_hz = 30;
+  c.start_s = 0;
+  for (int f = 0; f < 20; ++f) {
+    const float k = static_cast<float>(f) / 19;
+    c.root.push_back({0, 0.9f, 0.05f * static_cast<float>(f)});
+    c.rotations.push_back(Quat{});
+    c.rotations.push_back(normalize(Quat{1, 0.05f * k, 0, 0}));
+    c.rotations.push_back(normalize(Quat{1, 0.3f * k, 0, 0}));
+    c.rotations.push_back(normalize(Quat{1, -0.3f * k, 0, 0}));
+    for (int b = 0; b < 4; ++b) c.confidence.push_back(1.0f);
+    c.contacts.push_back(f < 10 ? 1 : 2);
+  }
+  c.meta = "tool=golden\n";
+  return c;
+}
+}  // namespace
+
+TEST_CASE("v1 golden decodes and re-encodes byte-for-byte", "[codec]") {
+  const auto path = CHAOS_TEST_DATA_DIR "/golden/clip_v1.chaos";
+  const auto bytes = encode_clip(golden_clip()).value();
+  if (std::getenv("CHAOS_WRITE_GOLDEN")) REQUIRE(write_file_atomic(path, bytes).has_value());
+  const auto golden = read_file(path);
+  REQUIRE(golden.has_value());
+  CHECK(bytes == *golden);
+  const auto back = decode_clip(*golden);
+  REQUIRE(back.has_value());
+  CHECK(worst_error(golden_clip(), *back) <= 1e-4f);
+}

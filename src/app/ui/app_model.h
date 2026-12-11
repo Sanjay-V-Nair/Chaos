@@ -1,6 +1,6 @@
 #pragma once
 
-#include "codec/clip_v0.h"
+#include "codec/clip_codec.h"
 #include "project/analyze.h"
 #include "project/project.h"
 
