@@ -1,0 +1,144 @@
+#include "codec/bytes.h"
+#include "codec/clip_codec.h"
+#include "codec/container.h"
+#include "codec/error_metric.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <functional>
+#include <string>
+
+using namespace chaos;
+
+namespace {
+
+// A walk-like clip: bone b's parent is (b − 1) / 2; every 4th bone holds still, every 3rd stays at identity,
+// the rest swing with phase-shifted sines; the root walks forward at 1 m/s and bobs.
+Clip walk(std::size_t frames, std::size_t bones = 22) {
+  Clip c;
+  for (std::size_t b = 0; b < bones; ++b) {
+    c.bone_names.push_back("bone" + std::to_string(b));
+    c.parents.push_back(b == 0 ? -1 : static_cast<std::int16_t>((b - 1) / 2));
+    c.offsets.push_back(b == 0 ? Vec3{0, 0.9f, 0} : Vec3{0.05f * static_cast<float>(b % 3), 0.12f, 0.02f});
+  }
+  c.rate_hz = 30;
+  c.start_s = 0.5;
+  for (std::size_t f = 0; f < frames; ++f) {
+    const float t = static_cast<float>(f) / 30;
+    c.root.push_back({0.01f * std::sin(3 * t), 0.9f + 0.02f * std::sin(6 * t), t});
+    for (std::size_t b = 0; b < bones; ++b) {
+      const float phase = static_cast<float>(b);
+      Quat q{};
+      if (b % 4 == 0) q = axis_angle({1, 0, 0}, 0.2f);
+      else if (b % 3 != 0) q = axis_angle(normalize(Vec3{1, phase, 0.5f}), 0.6f * std::sin(2 * t + phase));
+      c.rotations.push_back(q);
+      c.confidence.push_back(0.5f + 0.5f * std::sin(t + phase) * std::sin(t + phase));
+    }
+    c.contacts.push_back(static_cast<std::uint8_t>(f % 4));
+  }
+  c.meta = "tool=test\n";
+  return c;
+}
+
+float worst_error(const Clip& raw, const Clip& back) {
+  std::vector<float> err(raw.parents.size());
+  bone_errors(raw, back.root, back.rotations, 0, raw.frames(), 0.03f, err);
+  float worst = 0;
+  for (float e : err) worst = std::max(worst, e);
+  return worst;
+}
+
+void check_round_trip(const Clip& c, const CodecSettings& s = {}) {
+  const auto bytes = encode_clip(c, s);
+  REQUIRE(bytes.has_value());
+  const auto back = decode_clip(*bytes);
+  REQUIRE(back.has_value());
+  CHECK(back->bone_names == c.bone_names);
+  CHECK(back->parents == c.parents);
+  CHECK(back->offsets == c.offsets);
+  CHECK(back->rate_hz == c.rate_hz);
+  CHECK(back->start_s == c.start_s);
+  CHECK(back->contacts == c.contacts);
+  CHECK(back->meta == c.meta);
+  REQUIRE(back->confidence.size() == c.confidence.size());
+  for (std::size_t i = 0; i < c.confidence.size(); ++i) CHECK(std::fabs(back->confidence[i] - c.confidence[i]) <= 1.0f / 510 + 1e-6f);
+  CHECK(worst_error(c, *back) <= 1e-4f);
+}
+
+// Re-wraps a file after changing one chunk's payload, so hashes stay valid.
+std::vector<std::byte> rewrap(std::span<const std::byte> file, FourCC type, const std::function<void(std::vector<std::byte>&)>& edit) {
+  const std::array<FourCC, 5> known{fourcc("SKEL"), fourcc("TRAK"), fourcc("SEGM"), fourcc("CNTC"), fourcc("CONF")};
+  auto c = parse_container(file, known);
+  REQUIRE(c.has_value());
+  std::vector<std::vector<std::byte>> payloads;
+  for (const auto& ch : c->chunks) {
+    payloads.emplace_back(ch.payload.begin(), ch.payload.end());
+    if (ch.type == type) edit(payloads.back());
+  }
+  std::vector<ChunkIn> in;
+  for (std::size_t i = 0; i < c->chunks.size(); ++i) in.push_back({c->chunks[i].type, c->chunks[i].flags, payloads[i]});
+  return write_container(in);
+}
+
+template <class T> void poke(std::vector<std::byte>& p, std::size_t at, T v) { std::memcpy(p.data() + at, &v, sizeof v); }
+template <class T> T peek(std::span<const std::byte> p, std::size_t at) {
+  T v;
+  std::memcpy(&v, p.data() + at, sizeof v);
+  return v;
+}
+
+std::span<const std::byte> segm_of(const Container& c) { return c.find(fourcc("SEGM"))->payload; }
+
+constexpr std::size_t kSegmCountAt = 24, kRangesAt = 28;  // u16 codec, u32 F, f64, f64, u16 A, u32 S
+
+}  // namespace
+
+TEST_CASE("codec v1 round-trips a synthetic walk within 0.01 cm", "[codec]") { check_round_trip(walk(90)); }
+
+TEST_CASE("short and ragged clips round-trip", "[codec]") {
+  for (std::size_t frames : {1u, 15u, 16u, 17u}) check_round_trip(walk(frames));
+}
+
+TEST_CASE("constant and default tracks go to TRAK", "[codec]") {
+  Clip c = walk(40, 6);
+  for (std::size_t f = 0; f < c.frames(); ++f) {
+    c.root[f] = {0, 0.9f, 0};
+    for (std::size_t b = 0; b < 6; ++b) c.rotations[f * 6 + b] = b == 3 ? axis_angle({0, 1, 0}, 0.01f * static_cast<float>(f)) : Quat{};
+  }
+  const auto bytes = encode_clip(c).value();
+  const std::array<FourCC, 4> known{fourcc("SKEL"), fourcc("TRAK"), fourcc("SEGM"), fourcc("CONF")};
+  const auto parsed = parse_container(bytes, known).value();
+  CHECK(peek<std::uint16_t>(segm_of(parsed), 22) == 1);  // animated track count
+  check_round_trip(c);
+}
+
+TEST_CASE("encoding is deterministic", "[codec]") { CHECK(encode_clip(walk(50)).value() == encode_clip(walk(50)).value()); }
+
+TEST_CASE("hostile SEGM fields are rejected before allocation", "[codec]") {
+  const auto good = encode_clip(walk(40)).value();
+  const std::array<FourCC, 3> known{fourcc("SKEL"), fourcc("TRAK"), fourcc("SEGM")};
+  const auto a = peek<std::uint16_t>(segm_of(parse_container(good, known).value()), 22);
+  const auto code = [&](const std::function<void(std::vector<std::byte>&)>& edit) {
+    return decode_clip(rewrap(good, fourcc("SEGM"), edit)).error().code;
+  };
+  CHECK(code([](auto& p) { poke<std::uint32_t>(p, 2, 1u << 31); }) == Errc::out_of_range);
+  CHECK(code([&](auto& p) { poke<std::uint32_t>(p, kRangesAt + 24u * a, 0xFFFFFF00u); }) == Errc::out_of_range);
+  CHECK(code([](auto& p) { poke<std::uint32_t>(p, kSegmCountAt, 7); }) == Errc::invalid_argument);
+  CHECK(code([](auto& p) { p.resize(p.size() - 9); }) == Errc::out_of_range);
+}
+
+TEST_CASE("a v0 file is unsupported_version", "[codec]") {
+  const auto good = encode_clip(walk(2)).value();
+  const auto v0 = rewrap(good, fourcc("SEGM"), [](auto& p) { poke<std::uint16_t>(p, 0, 0); });
+  const auto r = decode_clip(v0);
+  REQUIRE_FALSE(r.has_value());
+  CHECK(r.error().code == Errc::unsupported_version);
+  CHECK(r.error().message.find("re-bake") != std::string::npos);
+}
+
+TEST_CASE("a non-unit quaternion refuses to encode", "[codec]") {
+  Clip c = walk(3);
+  c.rotations[4].w = 2;
+  CHECK(encode_clip(c).error().code == Errc::invalid_argument);
+}
