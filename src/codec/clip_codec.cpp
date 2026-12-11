@@ -240,81 +240,12 @@ std::vector<std::byte> write_conf(const Clip& c) {
   return w.take();
 }
 
-}  // namespace
 
-Result<std::vector<std::byte>> encode_clip(const Clip& c, const CodecSettings& s) {
-  if (auto ok = validate_clip(c); !ok) return std::unexpected(ok.error());
-  const std::size_t bones = c.parents.size(), frames = c.frames();
-  if (bones > kMaxBones || frames * bones > kMaxSamples)
-    return fail(Errc::invalid_argument, "clip exceeds 1024 bones or 2^24 frames × bones");
-  for (const auto& name : c.bone_names)
-    if (name.size() > 0xFFFF) return fail(Errc::invalid_argument, "bone name longer than 65535 bytes");
-
-  const std::vector<Track> tracks = classify(c, s);
-  std::vector<std::size_t> animated;
-  for (std::size_t t = 0; t < tracks.size(); ++t)
-    if (tracks[t].cls == kAnimated) animated.push_back(t);
-  const std::size_t segments = (frames + kSegmentFrames - 1) / kSegmentFrames;
-  const std::vector<std::vector<int>> rates(segments, std::vector<int>(animated.size(), kMaxRate));
-
-  const auto skel = write_skel(c), trak = write_trak(tracks), segm = write_segm(c, tracks, animated, rates);
-  ByteWriter cntc;
-  cntc.put(static_cast<std::uint32_t>(frames));
-  for (std::uint8_t v : c.contacts) cntc.put(v);
-  const auto contacts = cntc.take(), conf = write_conf(c);
-  std::span<const std::byte> meta(reinterpret_cast<const std::byte*>(c.meta.data()), c.meta.size());
-  const std::array<ChunkIn, 6> chunks{{{kSkel, kChunkCritical, skel},
-                                       {kTrak, kChunkCritical, trak},
-                                       {kSegm, kChunkCritical, segm},
-                                       {kConf, 0, conf},
-                                       {kCntc, 0, contacts},
-                                       {kMeta, 0, meta}}};
-  return write_container(chunks);
-}
-
-Result<Clip> decode_clip(std::span<const std::byte> file) {
-  const std::array<FourCC, 6> known{kSkel, kTrak, kSegm, kConf, kCntc, kMeta};
-  auto container = parse_container(file, known);
-  if (!container) return std::unexpected(container.error());
-  const Chunk* skel = container->find(kSkel);
-  const Chunk* segm = container->find(kSegm);
-  if (!skel || !segm) return fail(Errc::missing_chunk, "SKEL and SEGM are required");
-
-  ByteReader g(segm->payload);
-  const std::uint16_t codec = g.get<std::uint16_t>();
-  if (!g.ok()) return fail(Errc::out_of_range, "SEGM payload too short");
-  if (codec == 0) return fail(Errc::unsupported_version, "codec v0 is development-only; re-bake the clip from its project");
-  if (codec != kSegmCodecV1) return fail(Errc::unsupported_version, "unknown codec version");
-
-  Clip c;
-  ByteReader r(skel->payload);
-  if (r.get<std::uint16_t>() != kSkelLayout) return fail(Errc::unsupported_version, "unknown SKEL layout");
-  const std::uint16_t bones = r.get<std::uint16_t>();
-  if (bones == 0 || bones > kMaxBones) return fail(Errc::invalid_argument, "SKEL bone count must be 1..1024");
-  if (!r.has(std::uint64_t{bones} * 16)) return fail(Errc::out_of_range, "bone count exceeds SKEL payload");
-  for (std::uint16_t b = 0; b < bones && r.ok(); ++b) {
-    c.bone_names.push_back(r.get_string(r.get<std::uint16_t>()));
-    c.parents.push_back(r.get<std::int16_t>());
-    c.offsets.push_back(get_vec3(r));
-  }
-  if (!r.ok()) return fail(Errc::out_of_range, "SKEL payload too short");
-
-  const Chunk* trak = container->find(kTrak);
-  if (!trak) return fail(Errc::missing_chunk, "TRAK is required");
-  ByteReader tr(trak->payload);
-  if (tr.get<std::uint16_t>() != kTrakLayout) return fail(Errc::unsupported_version, "unknown TRAK layout");
-  if (tr.get<std::uint16_t>() != bones) return fail(Errc::invalid_argument, "TRAK bone count differs from SKEL");
-  std::vector<Track> tracks(std::size_t{bones} + 1);
-  std::vector<std::size_t> animated;
-  for (std::size_t t = 0; t < tracks.size(); ++t) {
-    const auto cls = tr.get<std::uint8_t>();
-    if (cls > kAnimated) return fail(Errc::invalid_argument, "unknown track class");
-    tracks[t].cls = static_cast<TrackClass>(cls);
-    if (cls == kConstant) tracks[t].constant = get_vec3(tr);
-    if (cls == kAnimated) animated.push_back(t);
-  }
-  if (!tr.ok()) return fail(Errc::out_of_range, "TRAK payload too short");
-
+// Reads SEGM (codec already checked) into c.root / c.rotations, sized from the header. Fills tracks' clip ranges.
+Result<void> read_samples(std::span<const std::byte> payload, std::vector<Track>& tracks, const std::vector<std::size_t>& animated,
+                          std::size_t bones, Clip& c) {
+  ByteReader g(payload);
+  g.get<std::uint16_t>();  // codec
   const std::uint32_t frames = g.get<std::uint32_t>();
   c.rate_hz = g.get<double>();
   c.start_s = g.get<double>();
@@ -337,7 +268,8 @@ Result<Clip> decode_clip(std::span<const std::byte> file) {
   std::vector<std::uint32_t> offsets(segments);
   for (auto& o : offsets) o = g.get<std::uint32_t>();
   const std::size_t data_at = 2 + 4 + 8 + 8 + 2 + 4 + std::size_t{count} * 24 + std::size_t{segments} * 4;
-  const auto data = segm->payload.subspan(data_at);
+  if (data_at > payload.size()) return fail(Errc::out_of_range, "SEGM header too short");
+  const auto data = payload.subspan(data_at);
   for (std::size_t k = 0; k < segments; ++k)
     if (offsets[k] > data.size() || (k > 0 && offsets[k] < offsets[k - 1]))
       return fail(Errc::out_of_range, "segment offset outside SEGM");
@@ -394,6 +326,240 @@ Result<Clip> decode_clip(std::span<const std::byte> file) {
     }
   }
 
+  return {};
+}
+
+// What a reader will decode from this SEGM; used by the encoder's final check.
+Clip decode_segm_samples(const Clip& c, std::vector<Track> tracks, const std::vector<std::size_t>& animated,
+                         std::span<const std::byte> segm) {
+  Clip out;
+  (void)read_samples(segm, tracks, animated, c.parents.size(), out);  // the encoder's own output parses
+  return out;
+}
+
+// Lossy values of every track over one segment, as the decoder will rebuild them.
+class SegmentModel {
+ public:
+  SegmentModel(const Clip& c, const std::vector<Track>& tracks, const std::vector<std::size_t>& animated, std::size_t first,
+               std::size_t n, const CodecSettings& s)
+      : c_(c), tracks_(tracks), animated_(animated), first_(first), n_(n), s_(s), bones_(c.parents.size()),
+        cache_(animated.size()) {
+    raw_.bone_names = c.bone_names;
+    raw_.parents = c.parents;
+    raw_.offsets = c.offsets;
+    raw_.root.assign(c.root.begin() + static_cast<std::ptrdiff_t>(first), c.root.begin() + static_cast<std::ptrdiff_t>(first + n));
+    raw_.rotations.assign(c.rotations.begin() + static_cast<std::ptrdiff_t>(first * bones_),
+                          c.rotations.begin() + static_cast<std::ptrdiff_t>((first + n) * bones_));
+    root_ = raw_.root;
+    rot_ = raw_.rotations;
+    for (std::size_t t = 0; t < tracks.size(); ++t) {
+      if (tracks[t].cls == kAnimated) continue;
+      for (std::size_t f = 0; f < n; ++f) {
+        if (t < bones_) rot_[f * bones_ + t] = tracks[t].cls == kDefault ? Quat{} : to_quat(tracks[t].constant);
+        else root_[f] = tracks[t].constant;
+      }
+    }
+    errors_.resize(bones_);
+  }
+
+  void set(std::size_t a, int rate) {  // rate < 0: raw
+    const std::size_t t = animated_[a];
+    const std::vector<Vec3>* v = rate < 0 ? nullptr : &lossy(a, rate);
+    for (std::size_t f = 0; f < n_; ++f) {
+      const std::size_t raw_f = first_ + f;
+      if (t < bones_) rot_[f * bones_ + t] = v ? to_quat((*v)[f]) : c_.rotations[raw_f * bones_ + t];
+      else root_[f] = v ? (*v)[f] : c_.root[raw_f];
+    }
+  }
+
+  const std::vector<float>& errors() {
+    bone_errors(raw_, root_, rot_, 0, n_, s_.shell_m, errors_);
+    return errors_;
+  }
+
+ private:
+  const std::vector<Vec3>& lossy(std::size_t a, int rate) {
+    auto& slot = cache_[a][static_cast<std::size_t>(rate)];
+    if (slot.empty()) {
+      std::vector<Vec3> v(n_);
+      for (std::size_t f = 0; f < n_; ++f) v[f] = sample(c_, animated_[a], first_ + f);
+      slot.resize(n_);
+      dequantize_seg(quantize_seg(v, tracks_[animated_[a]].range, rate), tracks_[animated_[a]].range, slot);
+    }
+    return slot;
+  }
+
+  const Clip& c_;
+  const std::vector<Track>& tracks_;
+  const std::vector<std::size_t>& animated_;
+  std::size_t first_, n_;
+  const CodecSettings& s_;
+  std::size_t bones_;
+  Clip raw_;
+  std::vector<Vec3> root_;
+  std::vector<Quat> rot_;
+  std::vector<float> errors_;
+  std::vector<std::array<std::vector<Vec3>, kBitRates.size()>> cache_;
+};
+
+// Greedy rates for one segment (spec §10.3): each track at its lowest rate that is accurate alone, then bones
+// leaves-to-root bump the chain track whose step lowers that bone's error most until it is within max_error_m.
+std::vector<int> choose_rates(const Clip& c, const std::vector<Track>& tracks, const std::vector<std::size_t>& animated,
+                              std::size_t first, std::size_t n, const CodecSettings& s) {
+  const std::size_t bones = c.parents.size();
+  SegmentModel m(c, tracks, animated, first, n, s);
+  const auto worst = [](const std::vector<float>& e) { return *std::max_element(e.begin(), e.end()); };
+  std::vector<int> rates(animated.size(), kMaxRate);
+  for (std::size_t a = 0; a < animated.size(); ++a) {
+    for (int r = 0; r < kMaxRate; ++r) {
+      m.set(a, r);
+      if (worst(m.errors()) <= s.max_error_m) {
+        rates[a] = r;
+        break;
+      }
+    }
+    m.set(a, -1);
+  }
+  for (std::size_t a = 0; a < animated.size(); ++a) m.set(a, rates[a]);
+
+  std::vector<int> slot(bones + 1, -1);  // track → animated index
+  for (std::size_t a = 0; a < animated.size(); ++a) slot[animated[a]] = static_cast<int>(a);
+  // A bump can undo error cancellation another bone relied on, so sweep until a sweep bumps nothing.
+  for (bool bumped = true; bumped;) {
+  bumped = false;
+  for (std::size_t b = bones; b-- > 0;) {
+    std::vector<std::size_t> chain;  // nearest first, root translation last
+    for (int k = static_cast<int>(b); k >= 0; k = c.parents[static_cast<std::size_t>(k)])
+      if (slot[static_cast<std::size_t>(k)] >= 0) chain.push_back(static_cast<std::size_t>(slot[static_cast<std::size_t>(k)]));
+    if (slot[bones] >= 0) chain.push_back(static_cast<std::size_t>(slot[bones]));
+    float err = m.errors()[b];
+    while (err > s.max_error_m) {
+      int best = -1;
+      float best_err = err;
+      for (std::size_t a : chain) {
+        if (rates[a] == kMaxRate) continue;
+        m.set(a, rates[a] + 1);
+        const float e = m.errors()[b];
+        m.set(a, rates[a]);
+        if (best < 0 || e < best_err) {
+          best = static_cast<int>(a);
+          best_err = e;
+        }
+      }
+      if (best < 0) break;
+      m.set(static_cast<std::size_t>(best), ++rates[static_cast<std::size_t>(best)]);
+      err = best_err;
+      bumped = true;
+    }
+  }
+  }
+  return rates;
+}
+
+}  // namespace
+
+Result<std::vector<std::byte>> encode_clip(const Clip& c, const CodecSettings& s) {
+  if (auto ok = validate_clip(c); !ok) return std::unexpected(ok.error());
+  const std::size_t bones = c.parents.size(), frames = c.frames();
+  if (bones > kMaxBones || frames * bones > kMaxSamples)
+    return fail(Errc::invalid_argument, "clip exceeds 1024 bones or 2^24 frames × bones");
+  for (const auto& name : c.bone_names)
+    if (name.size() > 0xFFFF) return fail(Errc::invalid_argument, "bone name longer than 65535 bytes");
+
+  const std::vector<Track> tracks = classify(c, s);
+  std::vector<std::size_t> animated;
+  for (std::size_t t = 0; t < tracks.size(); ++t)
+    if (tracks[t].cls == kAnimated) animated.push_back(t);
+  const std::size_t segments = (frames + kSegmentFrames - 1) / kSegmentFrames;
+  std::vector<std::vector<int>> rates(segments, std::vector<int>(animated.size(), kMaxRate));
+  if (!s.force_max_bits)
+    for (std::size_t k = 0; k < segments; ++k)
+      rates[k] = choose_rates(c, tracks, animated, k * kSegmentFrames, std::min(kSegmentFrames, frames - k * kSegmentFrames), s);
+  std::vector<std::byte> segm = write_segm(c, tracks, animated, rates);
+  // Final check on what a reader will decode: a segment still over the bound gets its failing chains at 23 bits.
+  // Each unclean pass raises at least one track below 23 bits to 23, so this ends.
+  for (std::size_t pass = 0;; ++pass) {
+    const auto lossy = decode_segm_samples(c, tracks, animated, segm);
+    bool clean = true;
+    std::vector<float> err(bones);
+    for (std::size_t k = 0; k < segments; ++k) {
+      const std::size_t first = k * kSegmentFrames;
+      bone_errors(c, lossy.root, lossy.rotations, first, std::min(kSegmentFrames, frames - first), s.shell_m, err);
+      for (std::size_t b = 0; b < bones; ++b) {
+        if (err[b] <= s.max_error_m) continue;
+        clean = false;
+        for (std::size_t a = 0; a < animated.size(); ++a) {
+          bool on_chain = animated[a] == bones;
+          for (int j = static_cast<int>(b); j >= 0 && !on_chain; j = c.parents[static_cast<std::size_t>(j)])
+            on_chain = animated[a] == static_cast<std::size_t>(j);
+          if (on_chain) rates[k][a] = kMaxRate;
+        }
+      }
+    }
+    if (clean) break;
+    if (pass > segments * animated.size()) return fail(Errc::invalid_argument, "cannot meet the error bound even at 23 bits");
+    segm = write_segm(c, tracks, animated, rates);
+  }
+
+  const auto skel = write_skel(c), trak = write_trak(tracks);
+  ByteWriter cntc;
+  cntc.put(static_cast<std::uint32_t>(frames));
+  for (std::uint8_t v : c.contacts) cntc.put(v);
+  const auto contacts = cntc.take(), conf = write_conf(c);
+  std::span<const std::byte> meta(reinterpret_cast<const std::byte*>(c.meta.data()), c.meta.size());
+  const std::array<ChunkIn, 6> chunks{{{kSkel, kChunkCritical, skel},
+                                       {kTrak, kChunkCritical, trak},
+                                       {kSegm, kChunkCritical, segm},
+                                       {kConf, 0, conf},
+                                       {kCntc, 0, contacts},
+                                       {kMeta, 0, meta}}};
+  return write_container(chunks);
+}
+
+Result<Clip> decode_clip(std::span<const std::byte> file) {
+  const std::array<FourCC, 6> known{kSkel, kTrak, kSegm, kConf, kCntc, kMeta};
+  auto container = parse_container(file, known);
+  if (!container) return std::unexpected(container.error());
+  const Chunk* skel = container->find(kSkel);
+  const Chunk* segm = container->find(kSegm);
+  if (!skel || !segm) return fail(Errc::missing_chunk, "SKEL and SEGM are required");
+
+  ByteReader g(segm->payload);
+  const std::uint16_t codec = g.get<std::uint16_t>();
+  if (!g.ok()) return fail(Errc::out_of_range, "SEGM payload too short");
+  if (codec == 0) return fail(Errc::unsupported_version, "codec v0 is development-only; re-bake the clip from its project");
+  if (codec != kSegmCodecV1) return fail(Errc::unsupported_version, "unknown codec version");
+
+  Clip c;
+  ByteReader r(skel->payload);
+  if (r.get<std::uint16_t>() != kSkelLayout) return fail(Errc::unsupported_version, "unknown SKEL layout");
+  const std::uint16_t bones = r.get<std::uint16_t>();
+  if (bones == 0 || bones > kMaxBones) return fail(Errc::invalid_argument, "SKEL bone count must be 1..1024");
+  if (!r.has(std::uint64_t{bones} * 16)) return fail(Errc::out_of_range, "bone count exceeds SKEL payload");
+  for (std::uint16_t b = 0; b < bones && r.ok(); ++b) {
+    c.bone_names.push_back(r.get_string(r.get<std::uint16_t>()));
+    c.parents.push_back(r.get<std::int16_t>());
+    c.offsets.push_back(get_vec3(r));
+  }
+  if (!r.ok()) return fail(Errc::out_of_range, "SKEL payload too short");
+
+  const Chunk* trak = container->find(kTrak);
+  if (!trak) return fail(Errc::missing_chunk, "TRAK is required");
+  ByteReader tr(trak->payload);
+  if (tr.get<std::uint16_t>() != kTrakLayout) return fail(Errc::unsupported_version, "unknown TRAK layout");
+  if (tr.get<std::uint16_t>() != bones) return fail(Errc::invalid_argument, "TRAK bone count differs from SKEL");
+  std::vector<Track> tracks(std::size_t{bones} + 1);
+  std::vector<std::size_t> animated;
+  for (std::size_t t = 0; t < tracks.size(); ++t) {
+    const auto cls = tr.get<std::uint8_t>();
+    if (cls > kAnimated) return fail(Errc::invalid_argument, "unknown track class");
+    tracks[t].cls = static_cast<TrackClass>(cls);
+    if (cls == kConstant) tracks[t].constant = get_vec3(tr);
+    if (cls == kAnimated) animated.push_back(t);
+  }
+  if (!tr.ok()) return fail(Errc::out_of_range, "TRAK payload too short");
+  if (auto ok = read_samples(segm->payload, tracks, animated, bones, c); !ok) return std::unexpected(ok.error());
+  const std::size_t frames = c.root.size();
   c.confidence.assign(std::size_t{frames} * bones, 1.0f);
   if (const Chunk* conf = container->find(kConf)) {
     ByteReader k(conf->payload);

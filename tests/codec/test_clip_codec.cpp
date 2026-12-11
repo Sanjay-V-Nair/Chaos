@@ -142,3 +142,33 @@ TEST_CASE("a non-unit quaternion refuses to encode", "[codec]") {
   c.rotations[4].w = 2;
   CHECK(encode_clip(c).error().code == Errc::invalid_argument);
 }
+
+TEST_CASE("greedy rates shrink a walk's samples to under 45% of the 23-bit size", "[codec]") {
+  const Clip c = walk(90);
+  const std::array<FourCC, 6> known{fourcc("SKEL"), fourcc("TRAK"), fourcc("SEGM"), fourcc("CONF"), fourcc("CNTC"), fourcc("META")};
+  const auto greedy = encode_clip(c).value(), full = encode_clip(c, {.force_max_bits = true}).value();
+  const auto g = segm_of(parse_container(greedy, known).value()).size(), f = segm_of(parse_container(full, known).value()).size();
+  INFO("SEGM greedy " << g << " bytes, 23-bit " << f << " bytes");
+  CHECK(g < f * 45 / 100);
+  check_round_trip(c);
+}
+
+TEST_CASE("a half-turn sweep stays within 0.01 cm", "[codec]") {
+  Clip c = walk(60);
+  for (std::size_t f = 0; f < 60; ++f) c.rotations[f * 22 + 5] = axis_angle({0, 1, 0}, 3.14159265f * static_cast<float>(f) / 59);
+  check_round_trip(c);
+}
+
+TEST_CASE("a two-root forest stays within 0.01 cm", "[codec]") {
+  Clip c = walk(48);
+  c.parents[11] = -1;
+  c.offsets[11] = {0.4f, 1.1f, -0.2f};
+  check_round_trip(c);
+}
+
+TEST_CASE("a root travelling 50 m stays within 0.01 cm", "[codec]") {
+  Clip c = walk(80);
+  for (std::size_t f = 0; f < 80; ++f) c.root[f].z = 50.0f * static_cast<float>(f) / 79;
+  check_round_trip(c);
+}
+
