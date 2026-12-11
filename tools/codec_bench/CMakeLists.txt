@@ -1,4 +1,4 @@
-add_library(chaos_bvh STATIC bvh.cpp)
+add_library(chaos_bvh STATIC bvh.cpp asf_amc.cpp)
 target_include_directories(chaos_bvh PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(chaos_bvh PUBLIC chaos_codec chaos_core)
 

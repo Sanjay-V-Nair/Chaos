@@ -1,8 +1,10 @@
 // Codec bench (spec §10.3, phase 3 gate): compresses each clip with codec v1 and with ACL at the same error
 // settings (0.01 cm at 3 cm virtual vertices, metres), and prints sizes and worst object-space errors.
-// Inputs: .bvh files (CMU reference clips) or project directories (baked like the app does).
+// Inputs: CMU .amc files (the subject .asf beside them), .bvh files, or project directories (baked like the app
+// does).
 // Exit code 1 if any codec v1 error exceeds 0.01 cm.
 
+#include "asf_amc.h"
 #include "bvh.h"
 #include "codec/clip_codec.h"
 #include "codec/container.h"
@@ -18,6 +20,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -107,8 +110,13 @@ Result<Lossy> run_acl(const Clip& c) {
   return out;
 }
 
-Result<Clip> load(const fs::path& in, float unit_to_m) {
-  if (in.extension() == ".bvh") return load_bvh(in, unit_to_m);
+// CMU ASF lengths are in units of 0.45 inch; BVH conversions usually use centimetres.
+constexpr float kAmcUnitToM = 0.0254f / 0.45f;
+constexpr double kCmuRateHz = 120;
+
+Result<Clip> load(const fs::path& in, std::optional<float> unit_to_m) {
+  if (in.extension() == ".bvh") return load_bvh(in, unit_to_m.value_or(0.01f));
+  if (in.extension() == ".amc") return load_amc(in, unit_to_m.value_or(kAmcUnitToM), kCmuRateHz);
   auto p = Project::open(in);
   if (!p) return std::unexpected(p.error());
   if (!(*p)->detections()) return std::unexpected(make_error(Errc::invalid_argument, "project has no analysis"));
@@ -129,7 +137,7 @@ float height_m(const Clip& c) {  // vertical extent of the bind pose
 }  // namespace
 
 int main(int argc, char** argv) {
-  float unit_to_m = 0.01f;
+  std::optional<float> unit_to_m;
   std::vector<fs::path> inputs;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
@@ -137,7 +145,7 @@ int main(int argc, char** argv) {
     else inputs.emplace_back(a);
   }
   if (inputs.empty()) {
-    std::fprintf(stderr, "usage: chaos_codec_bench [--unit-to-m 0.01] <file.bvh | project_dir>...\n");
+    std::fprintf(stderr, "usage: chaos_codec_bench [--unit-to-m m] <file.amc | file.bvh | project_dir>...\n");
     return 2;
   }
   std::printf("| clip | frames | bones | height_m | raw_bytes | chaos_bytes | acl_bytes | chaos/acl | chaos_max_err_cm | acl_max_err_cm |\n");
