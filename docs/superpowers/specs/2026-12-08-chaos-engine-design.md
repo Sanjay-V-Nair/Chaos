@@ -235,7 +235,7 @@ UI: a per-frame score timeline, coloured good to bad, so weak frames stand out f
 | `CONF` | no | Per-frame, per-bone confidence, one byte each (added in phase 3) |
 | `EVNT` | no | Timeline events (prop attach/detach, VFX, SFX ids) |
 | `META` | no | Source timebase and per-frame pts, tool version, settings hash |
-| `RIGS` | no | **Option C:** the user's FBX rig (bone names, parents, bind pose) and the same motion re-solved in that rig's bone space, plus the bone map to the canonical skeleton |
+| `RIGS` | no | **Option C:** the user's FBX rig (bone names, parents, bind pose) and the same motion re-solved in that rig's bone space, plus the bone map to the canonical skeleton. Stored as the bone map plus a complete inner v1 file of the rig clip (phase 4a) |
 
 A reader that ignores `RIGS` gets canonical, reusable motion. A reader that understands `RIGS` gets motion exact for that one character.
 

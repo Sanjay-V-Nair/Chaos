@@ -143,6 +143,19 @@ right foot planted.
 `META` (ancillary): UTF-8 `key=value` lines: `tool`, `source_hash`, `subject_height`, `rate_hz`, `solver`, `body`,
 `hold_deg`.
 
+`RIGS` (ancillary, phase 4a): the same motion on the user's FBX rig.
+
+| Size | Field |
+|---|---|
+| 2 | u16 layout = 1 |
+| 2 | u16 map count M (≤ 1024; 22 for the current canonical skeleton) |
+| M × 2 | i16 rig bone per canonical bone, in canonical order; −1 = unmapped |
+| 4 | u32 inner size, equal to the rest of the payload |
+| rest | a complete v1 `.chaos` file of the rig clip (its own SKEL with rig names, parents and bind offsets; TRAK, SEGM, CONF, CNTC, META) |
+
+The rig clip's bone 0 carries the root motion. A reader that ignores `RIGS` gets the canonical clip; a malformed
+`RIGS` never stops the canonical clip from decoding.
+
 ## Reference files
 
 `tests/codec/golden/clip_v1.chaos` (896 bytes) is a codec v1 clip (4 bones, 20 frames) written by the test "v1 golden decodes and re-encodes byte-for-byte"; every reader must decode it.

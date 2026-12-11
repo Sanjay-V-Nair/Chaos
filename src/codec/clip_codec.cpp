@@ -19,6 +19,8 @@ constexpr FourCC kSegm = fourcc("SEGM");
 constexpr FourCC kCntc = fourcc("CNTC");
 constexpr FourCC kMeta = fourcc("META");
 constexpr FourCC kConf = fourcc("CONF");
+constexpr FourCC kRigs = fourcc("RIGS");
+constexpr std::uint16_t kRigsLayout = 1;
 constexpr std::uint16_t kSkelLayout = 1;
 constexpr std::uint16_t kTrakLayout = 1;
 constexpr std::size_t kSegmentFrames = 16;
@@ -552,8 +554,23 @@ std::vector<int> choose_rates(const Clip& c, const std::vector<Track>& tracks, c
 
 }  // namespace
 
-Result<std::vector<std::byte>> encode_clip(const Clip& in, const CodecSettings& s) {
+Result<std::vector<std::byte>> encode_clip(const Clip& in, const CodecSettings& s, const RigMotion* rig) {
   if (auto ok = validate_clip(in); !ok) return std::unexpected(ok.error());
+  std::vector<std::byte> rigs;
+  if (rig) {
+    if (rig->map.size() > kMaxBones) return fail(Errc::invalid_argument, "RIGS map longer than 1024 entries");
+    for (std::int16_t r : rig->map)
+      if (r < -1 || r >= static_cast<std::int64_t>(rig->clip.parents.size())) return fail(Errc::invalid_argument, "RIGS map entry outside the rig");
+    auto inner = encode_clip(rig->clip, s);
+    if (!inner) return std::unexpected(inner.error());
+    ByteWriter w;
+    w.put(kRigsLayout);
+    w.put(static_cast<std::uint16_t>(rig->map.size()));
+    for (std::int16_t r : rig->map) w.put(r);
+    w.put(static_cast<std::uint32_t>(inner->size()));
+    rigs = w.take();
+    rigs.insert(rigs.end(), inner->begin(), inner->end());
+  }
   Clip c = in;  // measured and stored as unit quaternions, so the tolerance validate_clip allows costs nothing
   for (Quat& q : c.rotations) q = normalize(q);
   const std::size_t bones = c.parents.size(), frames = c.frames();
@@ -630,17 +647,38 @@ Result<std::vector<std::byte>> encode_clip(const Clip& in, const CodecSettings& 
   for (std::uint8_t v : c.contacts) cntc.put(v);
   const auto contacts = cntc.take(), conf = write_conf(c);
   std::span<const std::byte> meta(reinterpret_cast<const std::byte*>(c.meta.data()), c.meta.size());
-  const std::array<ChunkIn, 6> chunks{{{kSkel, kChunkCritical, skel},
-                                       {kTrak, kChunkCritical, trak},
-                                       {kSegm, kChunkCritical, segm},
-                                       {kConf, 0, conf},
-                                       {kCntc, 0, contacts},
-                                       {kMeta, 0, meta}}};
+  std::vector<ChunkIn> chunks{{kSkel, kChunkCritical, skel}, {kTrak, kChunkCritical, trak}, {kSegm, kChunkCritical, segm},
+                              {kConf, 0, conf},             {kCntc, 0, contacts},         {kMeta, 0, meta}};
+  if (rig) chunks.push_back({kRigs, 0, rigs});
   return write_container(chunks);
 }
 
+Result<std::optional<RigMotion>> decode_rig(std::span<const std::byte> file) {
+  const std::array<FourCC, 7> known{kSkel, kTrak, kSegm, kConf, kCntc, kMeta, kRigs};
+  auto container = parse_container(file, known);
+  if (!container) return std::unexpected(container.error());
+  const Chunk* chunk = container->find(kRigs);
+  if (!chunk) return std::optional<RigMotion>{};
+  ByteReader r(chunk->payload);
+  if (r.get<std::uint16_t>() != kRigsLayout) return fail(Errc::unsupported_version, "unknown RIGS layout");
+  const std::uint16_t count = r.get<std::uint16_t>();
+  if (!r.ok() || count > kMaxBones || !r.has(std::uint64_t{count} * 2 + 4)) return fail(Errc::out_of_range, "RIGS map exceeds the payload");
+  RigMotion out;
+  out.map.resize(count);
+  for (auto& m : out.map) m = r.get<std::int16_t>();
+  const std::uint32_t size = r.get<std::uint32_t>();
+  const std::size_t at = 4 + std::size_t{count} * 2 + 4;
+  if (!r.ok() || size != chunk->payload.size() - at) return fail(Errc::out_of_range, "RIGS inner file size differs from the payload");
+  auto clip = decode_clip(chunk->payload.subspan(at));
+  if (!clip) return std::unexpected(clip.error());
+  out.clip = std::move(*clip);
+  for (std::int16_t m : out.map)
+    if (m < -1 || m >= static_cast<std::int64_t>(out.clip.parents.size())) return fail(Errc::invalid_argument, "RIGS map entry outside the rig");
+  return std::optional<RigMotion>{std::move(out)};
+}
+
 Result<Clip> decode_clip(std::span<const std::byte> file) {
-  const std::array<FourCC, 6> known{kSkel, kTrak, kSegm, kConf, kCntc, kMeta};
+  const std::array<FourCC, 7> known{kSkel, kTrak, kSegm, kConf, kCntc, kMeta, kRigs};
   auto container = parse_container(file, known);
   if (!container) return std::unexpected(container.error());
   const Chunk* skel = container->find(kSkel);

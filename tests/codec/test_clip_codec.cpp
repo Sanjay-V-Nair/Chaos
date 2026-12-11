@@ -280,3 +280,78 @@ TEST_CASE("a clip no rate can encode fails at once", "[codec]") {
   CHECK_FALSE(encode_clip(c).has_value());
   CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
 }
+
+namespace {
+// A rig clip: the walk on a 3-bone rig whose map points canonical bones 0 and 2 at rig bones 0 and 2.
+RigMotion small_rig_motion(std::size_t frames) {
+  RigMotion r;
+  r.clip = chain(frames, 3);
+  r.map.assign(22, -1);
+  r.map[0] = 0;
+  r.map[2] = 2;
+  return r;
+}
+
+std::vector<std::byte> payload_of(std::span<const std::byte> file, FourCC type) {
+  const std::array<FourCC, 7> known{fourcc("SKEL"), fourcc("TRAK"), fourcc("SEGM"), fourcc("CONF"), fourcc("CNTC"), fourcc("META"), fourcc("RIGS")};
+  const auto c = parse_container(file, known).value();
+  const auto p = c.find(type)->payload;
+  return {p.begin(), p.end()};
+}
+
+// Re-wraps `file` with RIGS replaced by `rigs`.
+std::vector<std::byte> with_rigs(std::span<const std::byte> file, std::vector<std::byte> rigs) {
+  const std::array<FourCC, 7> known{fourcc("SKEL"), fourcc("TRAK"), fourcc("SEGM"), fourcc("CONF"), fourcc("CNTC"), fourcc("META"), fourcc("RIGS")};
+  const auto c = parse_container(file, known).value();
+  std::vector<std::vector<std::byte>> payloads;
+  std::vector<ChunkIn> in;
+  for (const auto& ch : c.chunks) payloads.emplace_back(ch.type == fourcc("RIGS") ? rigs : std::vector<std::byte>(ch.payload.begin(), ch.payload.end()));
+  for (std::size_t i = 0; i < c.chunks.size(); ++i) in.push_back({c.chunks[i].type, c.chunks[i].flags, payloads[i]});
+  return write_container(in);
+}
+}  // namespace
+
+TEST_CASE("RIGS round-trips the rig clip within 0.01 cm and the map exactly", "[codec]") {
+  const RigMotion rig = small_rig_motion(40);
+  const auto bytes = encode_clip(walk(40), {}, &rig);
+  REQUIRE(bytes.has_value());
+  const auto back = decode_rig(*bytes);
+  REQUIRE(back.has_value());
+  REQUIRE(back->has_value());
+  CHECK((*back)->map == rig.map);
+  CHECK((*back)->clip.bone_names == rig.clip.bone_names);
+  CHECK(worst_error(rig.clip, (*back)->clip) <= 1e-4f);
+}
+
+TEST_CASE("decode_clip ignores RIGS and a file without RIGS has no rig", "[codec]") {
+  const RigMotion rig = small_rig_motion(20);
+  const Clip c = walk(20);
+  const auto bytes = encode_clip(c, {}, &rig).value();
+  const auto back = decode_clip(bytes);
+  REQUIRE(back.has_value());
+  CHECK(back->bone_names == c.bone_names);
+  const auto none = decode_rig(encode_clip(c).value());
+  REQUIRE(none.has_value());
+  CHECK_FALSE(none->has_value());
+}
+
+TEST_CASE("hostile RIGS fails decode_rig but not decode_clip", "[codec]") {
+  const RigMotion rig = small_rig_motion(20);
+  const auto good = encode_clip(walk(20), {}, &rig).value();
+  const auto rigs = payload_of(good, fourcc("RIGS"));
+  const auto check = [&](std::vector<std::byte> p) {
+    const auto file = with_rigs(good, std::move(p));
+    CHECK(decode_clip(file).has_value());
+    CHECK_FALSE(decode_rig(file).has_value());
+  };
+  auto broken = rigs;
+  broken[4 + 22 * 2 + 4 + 40] ^= std::byte{0x5A};  // a byte inside the inner file's first chunk
+  check(broken);
+  auto past = rigs;
+  poke<std::int16_t>(past, 4, 3);  // canonical 0 → rig bone 3 of 3
+  check(past);
+  auto size = rigs;
+  poke<std::uint32_t>(size, 4 + 22 * 2, 0xFFFFFFF0u);
+  check(size);
+  check({});
+}

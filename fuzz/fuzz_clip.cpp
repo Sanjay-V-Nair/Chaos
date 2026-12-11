@@ -8,10 +8,11 @@
 #include <vector>
 
 namespace {
-constexpr std::array<chaos::FourCC, 6> kKnown{chaos::fourcc("SKEL"), chaos::fourcc("TRAK"), chaos::fourcc("SEGM"),
-                                              chaos::fourcc("CONF"), chaos::fourcc("CNTC"), chaos::fourcc("META")};
+constexpr std::array<chaos::FourCC, 7> kKnown{chaos::fourcc("SKEL"), chaos::fourcc("TRAK"), chaos::fourcc("SEGM"),
+                                              chaos::fourcc("CONF"), chaos::fourcc("CNTC"), chaos::fourcc("META"),
+                                              chaos::fourcc("RIGS")};
 
-// A small valid clip: 3 bones, 20 frames, one bone and the root animated.
+// A small valid clip with a RIGS chunk: 3 bones, 20 frames, one bone and the root animated.
 const std::vector<std::byte>& base() {
   static const std::vector<std::byte> bytes = [] {
     chaos::Clip c;
@@ -24,7 +25,10 @@ const std::vector<std::byte>& base() {
       c.confidence.insert(c.confidence.end(), {1, 0.5f, 0});
       c.contacts.push_back(static_cast<std::uint8_t>(f & 3));
     }
-    return chaos::encode_clip(c).value();
+    chaos::RigMotion rig{c, std::vector<std::int16_t>(22, -1)};
+    rig.map[0] = 0;
+    rig.map[1] = 2;
+    return chaos::encode_clip(c, {}, &rig).value();
   }();
   return bytes;
 }
@@ -38,6 +42,8 @@ extern "C" int LLVMFuzzerTestOneInput(const unsigned char* data, size_t size) {
   std::vector<chaos::ChunkIn> in;
   for (std::size_t i = 0; i < parsed.chunks.size(); ++i)
     in.push_back({parsed.chunks[i].type, parsed.chunks[i].flags, i == pick ? fuzz : parsed.chunks[i].payload});
-  (void)chaos::decode_clip(chaos::write_container(in));  // must never crash, whatever the payload
+  const auto file = chaos::write_container(in);
+  (void)chaos::decode_clip(file);  // neither may crash, whatever the payload
+  (void)chaos::decode_rig(file);
   return 0;
 }
