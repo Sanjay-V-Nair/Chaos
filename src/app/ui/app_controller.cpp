@@ -189,6 +189,7 @@ void AppController::rebake() {
   auto clip = guarded([&] { return bake_clip(*model_.project->detections(), model_.project->session()); });
   if (!clip) {
     model_.clip.reset();
+    rebake_rig();  // no clip: drops the rig motion so the viewport cannot show a stale take
     return report(clip.error());
   }
   model_.clip = std::move(*clip);
@@ -201,18 +202,22 @@ void AppController::rebake_rig() {
   model_.bone_map.reset();
   model_.rig_clip.reset();
   const SessionModel& s = model_.project->session();
-  if (s.rig_path.empty() || !model_.clip) {
-    model_.show_rig = false;
-    return;
-  }
+  model_.show_rig = model_.show_rig && !s.rig_path.empty() && model_.clip;
+  if (s.rig_path.empty()) return;
   auto rig = load_fbx(s.rig_path);
   if (!rig) return report(rig.error());
-  auto map = apply_fixes(map_bones(*rig), *rig, s.bone_fixes);
-  if (!map) return report(map.error());
-  auto clip = retarget(*model_.clip, *rig, *map);
-  if (!clip) return report(clip.error());
+  // Keep the rig and its mapping even when a later step fails, so the Rig panel stays up to fix it.
   model_.rig = std::move(*rig);
-  model_.bone_map = *map;
+  const BoneMap automatic = map_bones(*model_.rig);
+  auto map = apply_fixes(automatic, *model_.rig, s.bone_fixes);
+  model_.bone_map = map ? *map : automatic;
+  if (!map) return report(map.error());
+  if (!model_.clip) return;
+  auto clip = retarget(*model_.clip, *model_.rig, *map);
+  if (!clip) {
+    model_.show_rig = false;
+    return report(clip.error());
+  }
   model_.rig_clip = std::move(*clip);
   if (map->ambiguous) model_.status = "check the bone mapping in the Rig panel";
 }
@@ -220,7 +225,8 @@ void AppController::rebake_rig() {
 void AppController::load_rig(const std::filesystem::path& fbx) {
   if (!model_.project || refuse_if_busy()) return;
   std::error_code ec;
-  after_command(model_.project->commands().execute(make_set_rig(model_.project->session(), std::filesystem::absolute(fbx, ec).string())));
+  const std::string path = fbx.empty() ? std::string() : std::filesystem::absolute(fbx, ec).string();  // empty clears
+  after_command(model_.project->commands().execute(make_set_rig(model_.project->session(), path)));
   model_.show_rig = model_.rig_clip.has_value();
 }
 
@@ -273,6 +279,8 @@ void AppController::export_clip(std::string_view name) {
   }
   if (name.empty() || name.front() == '.' || name.find_first_of("/\\") != std::string_view::npos)
     return report(make_error(Errc::invalid_argument, "export name must be a plain file name"));
+  if (!model_.project->session().rig_path.empty() && !model_.rig_clip)
+    return report(make_error(Errc::invalid_argument, "the rig could not be retargeted; fix the mapping or clear the rig before exporting"));
   std::optional<RigMotion> rig;
   if (model_.rig_clip && model_.bone_map) rig = RigMotion{*model_.rig_clip, {model_.bone_map->rig_bone.begin(), model_.bone_map->rig_bone.end()}};
   auto bytes = encode_clip(*model_.clip, {}, rig ? &*rig : nullptr);

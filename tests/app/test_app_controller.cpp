@@ -189,6 +189,15 @@ TEST_CASE("controller loads a rig, maps it and exports RIGS") {
   CHECK((*back)->map[LeftToes] == -1);
   CHECK((*back)->clip.bone_names[static_cast<std::size_t>((*back)->map[Hips])] == "mixamorig:Hips");
 
+  c.map_bone(Hips, "");  // retarget now fails: the panel must stay so the user can undo it there
+  CHECK(model.rig);
+  CHECK(model.bone_map);
+  CHECK_FALSE(model.rig_clip);
+  CHECK_FALSE(model.show_rig);
+  c.export_clip("no_rig");  // the session names a rig, so exporting without it would silently drop it
+  CHECK_FALSE(fs::exists(model.project->export_path("no_rig")));
+  c.undo();
+
   c.undo();  // the fix
   CHECK(model.rig->names[static_cast<std::size_t>(model.bone_map->rig_bone[LeftToes])] == "mixamorig:LeftToeBase");
   c.undo();  // the rig

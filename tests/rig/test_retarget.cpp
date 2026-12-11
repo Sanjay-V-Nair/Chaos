@@ -94,3 +94,36 @@ TEST_CASE("a canonical bone count other than 22 is rejected", "[retarget]") {
   const Rig rig = test::canonical_rig(test::kMixamo);
   CHECK_FALSE(retarget(c, rig, map_bones(rig)).has_value());
 }
+
+TEST_CASE("leaf bones of an A-pose rig follow the canonical leaf direction", "[retarget]") {
+  Rig rig = test::canonical_rig(test::kMixamo);
+  rig.bind_r[LeftUpperArm] = axis_angle({0, 0, 1}, -0.7854f);  // arms 45° down
+  const int finger = test::add_bone(rig, "mixamorig:LeftHandIndex1", LeftHand, {0.08f, 0, 0});
+  const auto out = retarget(test::canonical_clip(1, false), rig, map_bones(rig));
+  REQUIRE(out.has_value());
+  const auto p = joint_positions(*out, 0);
+  const Vec3 d = normalize(p[static_cast<std::size_t>(finger)] - p[LeftHand]);
+  CHECK(dot(d, Vec3{1, 0, 0}) > 0.9999f);  // the canonical hand points +X in the T-pose
+}
+
+TEST_CASE("root motion reaches Hips when another bone tree comes first in the file", "[retarget]") {
+  Rig rig;
+  test::add_bone(rig, "Prop", -1, {0.5f, 0, 0});
+  const Rig body = test::canonical_rig(test::kMixamo);
+  for (std::size_t b = 0; b < body.names.size(); ++b) test::add_bone(rig, body.names[b], body.parents[b] < 0 ? -1 : body.parents[b] + 1, body.bind_t[b]);
+  const BoneMap m = map_bones(rig);
+  const auto out = retarget(test::canonical_clip(4), rig, m);
+  // Only bone 0 carries root motion, so a rig whose Hips is not under bone 0 is refused rather than run in place.
+  CHECK_FALSE(out.has_value());
+}
+
+TEST_CASE("a rig with its origin at the pelvis is grounded by its feet", "[retarget]") {
+  Rig rig = test::canonical_rig(test::kMixamo);
+  rig.bind_t[Hips].y = 0;  // feet now below y = 0
+  const Clip canon = test::canonical_clip(3);
+  const auto out = retarget(canon, rig, map_bones(rig));
+  REQUIRE(out.has_value());
+  // Same proportions, so scale 1; the rig's feet stay on its own floor, a hips height below its origin.
+  const Vec3 floor{0, -test::canonical_rig(test::kMixamo).bind_t[Hips].y, 0};
+  for (std::size_t f = 0; f < 3; ++f) CHECK(length(joint_positions(*out, f)[Hips] - (canon.root[f] + floor)) < 1e-4f);
+}

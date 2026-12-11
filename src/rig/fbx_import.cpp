@@ -33,7 +33,17 @@ Result<Rig> import_fbx(std::span<const std::byte> bytes) {
   std::vector<const ufbx_node*> bones;
   for (std::size_t i = 0; i < scene->nodes.count; ++i)
     if (scene->nodes.data[i]->bone) bones.push_back(scene->nodes.data[i]);
-  std::stable_sort(bones.begin(), bones.end(), [](const ufbx_node* a, const ufbx_node* b) { return a->node_depth < b->node_depth; });
+  // The largest bone tree goes first: only bone 0 carries root motion, and a prop or helper root must not take it.
+  auto top = [](const ufbx_node* n) {
+    while (n->parent && n->parent->bone) n = n->parent;
+    return n;
+  };
+  std::unordered_map<const ufbx_node*, int> tree_size;
+  for (const ufbx_node* n : bones) ++tree_size[top(n)];
+  std::stable_sort(bones.begin(), bones.end(), [&](const ufbx_node* a, const ufbx_node* b) {
+    if (a->node_depth != b->node_depth) return a->node_depth < b->node_depth;
+    return tree_size[top(a)] > tree_size[top(b)];
+  });
   Rig rig;
   std::vector<ufbx_transform> world;
   std::unordered_map<const ufbx_node*, std::int16_t> index;

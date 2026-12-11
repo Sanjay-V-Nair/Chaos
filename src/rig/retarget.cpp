@@ -2,6 +2,8 @@
 
 #include "codec/error_metric.h"
 
+#include <algorithm>
+
 namespace chaos {
 namespace {
 
@@ -42,23 +44,37 @@ Result<Clip> retarget(const Clip& canonical, const Rig& rig, const BoneMap& map)
   // bone's bind direction matches the canonical T-pose direction).
   std::vector<int> driver(n, -1);
   std::vector<Quat> correction(n);
+  std::array<Quat, kBoneCount> aim_fix{};  // S per canonical bone; canonical parents come first
   for (int c = 0; c < kBoneCount; ++c) {
     const int r = map.rig_bone[static_cast<std::size_t>(c)];
     if (r < 0) continue;
     const auto ri = static_cast<std::size_t>(r);
     driver[ri] = c;
-    Quat s{};
+    // A leaf (Hand, Head, Toes) has nothing to aim at; it turns with its parent so an A-pose wrist does not stay bent.
+    const int cp = kBoneParents[static_cast<std::size_t>(c)];
+    Quat s = cp >= 0 ? aim_fix[static_cast<std::size_t>(cp)] : Quat{};
     if (const int aim = aim_child(c, map); aim >= 0) {
       const Vec3 dr = bind[static_cast<std::size_t>(map.rig_bone[static_cast<std::size_t>(aim)])].t - bind[ri].t;
       const Vec3 dc = cpos[static_cast<std::size_t>(aim)] - cpos[static_cast<std::size_t>(c)];
       if (length(dr) > 1e-6f && length(dc) > 1e-6f) s = from_to(normalize(dr), normalize(dc));
     }
+    aim_fix[static_cast<std::size_t>(c)] = s;
     correction[ri] = normalize(s * bind[ri].r);
   }
 
-  const float canon_hips_y = cpos[Hips].y, rig_hips_y = bind[static_cast<std::size_t>(rig_hips)].t.y;
-  if (canon_hips_y <= 0 || rig_hips_y <= 0) return bad("Hips must be above the ground in the bind pose");
-  const float scale = rig_hips_y / canon_hips_y;
+  // Only bone 0 carries root motion in a clip.
+  int top = rig_hips;
+  while (rig.parents[static_cast<std::size_t>(top)] >= 0) top = rig.parents[static_cast<std::size_t>(top)];
+  if (top != 0) return bad("Hips is not under the rig's first bone");
+  // Hips height above the lowest mapped joint, so rigs with their origin at the pelvis still scale and ground.
+  float canon_low = cpos[Hips].y, rig_low = bind[static_cast<std::size_t>(rig_hips)].t.y;
+  for (int c = 0; c < kBoneCount; ++c) {
+    canon_low = std::min(canon_low, cpos[static_cast<std::size_t>(c)].y);
+    if (const int r = map.rig_bone[static_cast<std::size_t>(c)]; r >= 0) rig_low = std::min(rig_low, bind[static_cast<std::size_t>(r)].t.y);
+  }
+  const float canon_hips_h = cpos[Hips].y - canon_low, rig_hips_h = bind[static_cast<std::size_t>(rig_hips)].t.y - rig_low;
+  if (!(canon_hips_h > 1e-4f) || !(rig_hips_h > 1e-4f)) return bad("Hips must sit above the feet in the bind pose");
+  const float scale = rig_hips_h / canon_hips_h;
 
   Clip out;
   out.bone_names = rig.names;
@@ -85,7 +101,8 @@ Result<Clip> retarget(const Clip& canonical, const Rig& rig, const BoneMap& map)
     // Bone 0 carries the root motion: place it so the rig's Hips lands on the scaled canonical Hips.
     out.root[f] = rig.bind_t[0];
     const auto rw = object_space(out.parents, out.offsets, out.root[f], std::span(out.rotations).subspan(f * n, n));
-    out.root[f] = out.root[f] + (canonical.root[f] * scale - rw[static_cast<std::size_t>(rig_hips)].t);
+    const Vec3 target = canonical.root[f] * scale + Vec3{0, rig_low - canon_low * scale, 0};  // rig feet on the rig's floor
+    out.root[f] = out.root[f] + (target - rw[static_cast<std::size_t>(rig_hips)].t);
   }
   return out;
 }

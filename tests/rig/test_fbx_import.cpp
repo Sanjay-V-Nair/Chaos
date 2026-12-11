@@ -60,3 +60,13 @@ TEST_CASE("a rotated, uniformly scaled parent keeps world positions", "[fbx]") {
   CHECK(near(world[0].t, {0, 1, 0}));
   CHECK(near(world[1].t - world[0].t, {0, 0, -0.2f}));  // +X turned 90° about Y → −Z, doubled
 }
+
+TEST_CASE("the largest bone tree comes first", "[fbx]") {
+  const std::vector<test::FbxNode> nodes{{"Prop", -1, {50, 0, 0}}, {"Hips", -1, {0, 100, 0}}, {"Spine", 1, {0, 10, 0}},
+                                         {"Head", 2, {0, 10, 0}}};
+  const std::string text = test::fbx_text(nodes);
+  const auto rig = import_fbx(std::span(reinterpret_cast<const std::byte*>(text.data()), text.size()));
+  REQUIRE(rig.has_value());
+  CHECK(rig->names[0] == "Hips");
+  CHECK(rig->parents[0] == -1);
+}
