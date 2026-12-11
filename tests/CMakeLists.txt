@@ -9,8 +9,9 @@ add_executable(chaos_tests
   codec/test_quantize.cpp
   codec/test_error_metric.cpp
   codec/test_clip_codec.cpp
+  codec/test_bvh.cpp
   command/test_command_stack.cpp)
-target_link_libraries(chaos_tests PRIVATE chaos_core chaos_codec chaos_command xxhash Catch2::Catch2WithMain)
+target_link_libraries(chaos_tests PRIVATE chaos_core chaos_codec chaos_bvh chaos_command xxhash Catch2::Catch2WithMain)
 target_compile_definitions(chaos_tests PRIVATE CHAOS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/codec")
 
 if(CHAOS_MEDIA)
