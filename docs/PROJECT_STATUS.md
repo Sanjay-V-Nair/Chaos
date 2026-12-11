@@ -36,7 +36,7 @@ Pipeline: decode (FFmpeg) → person boxes (YOLOX, HumanArt) → 2D joints (RTMP
 | 2 3D and cleanup | Done, then superseded in part | Full cleanup chain, Taylor lift, rotations, contacts, foot lock. Taylor lift failed on film clips and was removed in 2b |
 | 2b Learned 3D | Built; gate **not met** | Shot cuts, SAM 3D Body per box, cache with 3D, per-shot cleanup. Gate: BlackWidow no flips, feet planted, upright landing |
 | 2b follow-ups | Done (2026-12-11) | See "Since phase 2b" below |
-| 3 Codec | In progress (branch `phase3-codec`) | Codec v1, ACL comparison, reader fuzzing; gate 0.01 cm on CMU and own clips |
+| 3 Codec | Done (2026-12-11, branch `phase3-codec`) | Codec v1, ACL comparison, reader fuzzing. Gate met: 0.01 cm on 5 CMU and 4 own clips, 1.00–1.03× ACL size on CMU |
 | 4 Rig and similarity | Not started | FBX import, bone mapping, similarity solver, score timeline |
 | 5 Editor and key poses | Not started | Timeline, KLT-assisted correction, key poses, springs, props, events |
 | 6 Director and hardening | Not started | Director agent, bundling, LGPL compliance, perf, licence review |
