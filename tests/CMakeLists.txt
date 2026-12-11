@@ -27,6 +27,8 @@ if(CHAOS_MEDIA)
     pose2d/test_detections_io.cpp
     pose2d/test_subject_track.cpp
     solve/test_skeleton.cpp
+    rig/test_hungarian.cpp
+    rig/test_bone_map.cpp
     solve/test_filter.cpp
     solve/synthetic_motion.cpp
     solve/test_learned_lift.cpp
@@ -40,7 +42,7 @@ if(CHAOS_MEDIA)
     pose2d/test_pose_estimator.cpp
     body3d/test_gguf.cpp
     body3d/test_body_estimator.cpp)
-  target_link_libraries(chaos_tests PRIVATE chaos_media chaos_pose2d chaos_solve chaos_project chaos_project_analyze chaos_body3d ffmpeg::avformat ffmpeg::avcodec ffmpeg::avutil)
+  target_link_libraries(chaos_tests PRIVATE chaos_media chaos_pose2d chaos_solve chaos_rig chaos_project chaos_project_analyze chaos_body3d ffmpeg::avformat ffmpeg::avcodec ffmpeg::avutil)
   target_compile_definitions(chaos_tests PRIVATE
     CHAOS_YOLOX_ONNX="${CHAOS_YOLOX_ONNX}"
     CHAOS_RTMPOSE_ONNX="${CHAOS_RTMPOSE_ONNX}"
