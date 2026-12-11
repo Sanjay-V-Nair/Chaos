@@ -1,0 +1,115 @@
+# Chaos Engine: project status
+
+Last updated: 2026-12-11. Branch `phase2-3d-cleanup` (pushed), latest commit `cffeacf`.
+
+This file is the hand-off summary: what is built, what was learned, what is still wrong. The binding design is
+`docs/superpowers/specs/2026-12-08-chaos-engine-design.md` (§15 lists the phases); the long-form explainer is
+`reports/chaos-engine-blueprint.html`. Per-phase plans are in `docs/superpowers/plans/`.
+
+## What the project is
+
+A C++23 / Vulkan (MoltenVK) desktop app for macOS that turns a video (or stills) into a compact `.chaos`
+humanoid animation file. Learned vision models measure the body; everything after them is deterministic code.
+
+Pipeline: decode (FFmpeg) → person boxes (YOLOX, HumanArt) → 2D joints (RTMPose Halpe-26) → 3D body per box
+(SAM 3D Body, 70 MHR keypoints, camera space) → detections cache → subject tracking → per-shot learned lift
+(reject, fill, place, resample, Butterworth, scale) → rotations → contacts → foot lock → `.chaos` clip v0.
+
+## Build, run, test
+
+- Build: `cmake --preset debug && cmake --build --preset debug` (release: `--preset release`).
+- Tests: `ctest --preset debug`. Run them **serially**: `-j8` makes macOS lose the Metal compiler service
+  (`Unable to reach MTLCompilerService`) and model tests fail.
+- App: `build/release/src/app/chaos_app` (window). CLI:
+  - `chaos_app --eval <video> <project_dir> [--height m] [--deep 1]` prints frames, skate, flips, jitter p95, shots, camera_moving.
+  - `chaos_app --bake <video> <project_dir> <out.chaos> [--subject i] [--height m] [--full-body 0|1] [--deep 1] [--box f,x1,y1,x2,y2]...`
+- Models download at configure time into `.models/` (git-ignored; SAM 3D Body is about 3 GB).
+- Sample clips: `SampleTests/test.mp4` (clean, the reference "good" clip), `SampleTests/BlackWidowTrim.mov`
+  (inverted landing, hard), `SampleTests/test.mov` (Iron Man hover, flip, landing; hard).
+
+## Phases
+
+| Phase | Status | Delivered |
+|---|---|---|
+| 0 Foundations | Done | CMake, `core`, command system with undo and replayable log, frozen container format, tests + fuzz harness, Vulkan + ImGui window |
+| 1 Vertical slice | Done | Video decode, RTMPose 2D, naive lift, `.chaos` v0, viewport playback, project file, detections cache |
+| 2 3D and cleanup | Done, then superseded in part | Full cleanup chain, Taylor lift, rotations, contacts, foot lock. Taylor lift failed on film clips and was removed in 2b |
+| 2b Learned 3D | Built; gate **not met** | Shot cuts, SAM 3D Body per box, cache with 3D, per-shot cleanup. Gate: BlackWidow no flips, feet planted, upright landing |
+| 2b follow-ups | Done (2026-12-11) | See "Since phase 2b" below |
+| 3 Codec | Next | Codec v1, ACL comparison, reader fuzzing; gate 0.01 cm on CMU and own clips |
+| 4 Rig and similarity | Not started | FBX import, bone mapping, similarity solver, score timeline |
+| 5 Editor and key poses | Not started | Timeline, KLT-assisted correction, key poses, springs, props, events |
+| 6 Director and hardening | Not started | Director agent, bundling, LGPL compliance, perf, licence review |
+
+## Since phase 2b (all committed)
+
+- **Turned-frame detection.** Detectors trained on upright people miss hanging or flipping people. Deep analysis
+  also detects on the frame turned 180°; only head-below-hips finds are merged (the turned pass also re-finds
+  upright people as partial duplicates).
+- **Fast vs deep analysis.** Analyse: one detector pass, 3D on boxes scoring ≥ 0.5. Deep analysis (button,
+  `--deep 1`): turned pass plus 3D on every box.
+- **Adaptive 3D bundling** (both modes). SAM 3D Body runs on bundles of 1, 2, 4, 8 frames while every middle
+  frame's 2D joints stay within 2% of body height of the line between the bundle ends; the middle is
+  interpolated. A failed bundle falls back to every frame and the step restarts at 1. Based on ODE adaptive
+  step control plus sparse-frame pose interpolation (DeciWatch, K-FPN). test.mp4: 382 s → 214 s, 3D on 192 of
+  303 frames, same quality.
+- **Visible-only bodies** (default). A bone moves only while its joint and child joint are seen (2D score ≥ 0.3);
+  otherwise it rests with confidence 0. Feet plant only when seen. `set_full_body 1` keeps the network's guess.
+  Clip meta records `body=visible|full`.
+- **Draw-a-box subject.** Video panel with a frame slider: click a detection to pick the subject on any frame,
+  drag to draw the subject's box, "Track boxes" interpolates boxes between keys and runs 2D + 3D inside them.
+- **Still-subject warning** when the subject's box barely moves while other people are present (a statue or
+  crew member was picked).
+
+## Evaluation results (latest)
+
+| Clip | Result | Notes |
+|---|---|---|
+| test.mp4 | flips 0, jitter p95 2.13°, skate 0 | Good. Analysis 214 s on CPU |
+| BlackWidowTrim.mov (deep, subject 0) | flips 16, jitter p95 13.3°, skate 0 | Was 21 / 21.7°. She is now found from frame 0 |
+| test.mov with drawn boxes (frames 0, 45) | flips 0, jitter p95 0.54° | Without boxes the subject was a display-case suit |
+
+## Findings
+
+- Single-camera capture cannot be perfect: depth and hidden limbs are guesses. Visible-only mode stops
+  animating guesses.
+- Geometric lifting (Taylor) needs a static level camera and an upright subject; film clips break it. The
+  learned 3D model fixes most of that.
+- Upright-trained detectors miss inverted people; the 180° pass found Black Widow at score 0.88 where upright
+  detection missed her for 4 frames. It does **not** find the hovering, head-cropped Iron Man in test.mov:
+  draw-a-box covers that.
+- SAM 3D Body (about 1 s per person per frame on CPU) dominates analysis time, not detection.
+- 3D root travel is useless for "is this person still": depth noise moved a static suit's root 1.5 m. Image
+  space works.
+- Averaging joint error hides one fast limb; bundling uses the worst joint.
+- CoreML prints harmless `E5RT ... unbounded dimension` messages; process teardown after the models ran can drop
+  buffered stdout (CLI stdout is line-buffered now).
+
+## Open issues
+
+1. BlackWidow still flips (16) and jitters (13.3° p95): the phase 2b gate is not met.
+2. A camera cut inside a bundle with the same person in the same spot would be interpolated across the cut.
+3. Bundling tolerance (2%) and cap (8 frames) are untuned guesses.
+4. The Video view decodes from the start when seeking backwards (no seek); slow on long clips. Not yet
+   clicked through in the running app.
+5. SAM 3D Body runs on CPU; a GPU path would be the next big speed-up.
+6. Deferred minors from the reviews (summarised):
+   - Phase 0: temp file flags and fsync strength, `\r` in command params, >4 GiB payloads, 16-byte alignment
+     unchecked, fuzzer stops at the hash.
+   - Phase 1: newline in source path, no "relink source", cancel shown as an error, CRLF command logs, hashing on
+     the UI thread, model creation not cancellable.
+   - Phase 2: rigid-fill scale blow-up, long-gap fill alternation, >60 fps decimation without anti-aliasing,
+     CNTC accepts trailing bits, contact overrides survive a subject change, IK knee twist at blend edges.
+   - Phase 2b: `camera_moving` not shown in the app, cuts detected from luma only, model download not re-verified,
+     models reload on every Analyse, v0 projects say "no analysis yet".
+
+## Decisions and working agreements
+
+- Licence: SAM 3D Body (SAM Licence) accepted for non-commercial use; re-check before any commercial release.
+  Code dependencies stay permissive; FFmpeg LGPL-only, dynamically linked.
+- AI rule: vision models may run offline; everything after them is deterministic. Agents may only drive the
+  workflow, never produce animation data.
+- Code: single-purpose methods; no god classes; MVC split (model, view, controller; window stays thin);
+  every edit is an undoable, logged command.
+- Git: never add, commit or push unless asked. Leave the user's local files alone (`.DS_Store`, `SampleTests/`).
+- Docs: keep the spec and the blueprint current with every behaviour change.
