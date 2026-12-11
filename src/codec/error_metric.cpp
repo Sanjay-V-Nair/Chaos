@@ -1,6 +1,7 @@
 #include "codec/error_metric.h"
 
 #include <algorithm>
+#include <array>
 
 namespace chaos {
 
