@@ -37,7 +37,8 @@ Pipeline: decode (FFmpeg) → person boxes (YOLOX, HumanArt) → 2D joints (RTMP
 | 2b Learned 3D | Built; gate **not met** | Shot cuts, SAM 3D Body per box, cache with 3D, per-shot cleanup. Gate: BlackWidow no flips, feet planted, upright landing |
 | 2b follow-ups | Done (2026-12-11) | See "Since phase 2b" below |
 | 3 Codec | Done (2026-12-11, branch `phase3-codec`) | Codec v1, ACL comparison, reader fuzzing. Gate met: 0.01 cm on 5 CMU and 4 own clips, 1.00–1.03× ACL size on CMU |
-| 4 Rig and similarity | Not started | FBX import, bone mapping, similarity solver, score timeline |
+| 4a Rig | Built (2026-12-11, branch `phase4a-rig`); in-app check pending | FBX import (ufbx), bone mapping with fixes as commands, retarget, `RIGS` chunk, `--rig`, Rig panel. Gate rig `Main_Rig.fbx` (AdvancedSkeleton, 77 bones): 22/22 mapped, flagged for review (upper arms matched by shape); needed the parent/child swap fix |
+| 4b Similarity | Not started | Similarity solver (Ceres), score timeline |
 | 5 Editor and key poses | Not started | Timeline, KLT-assisted correction, key poses, springs, props, events |
 | 6 Director and hardening | Not started | Director agent, bundling, LGPL compliance, perf, licence review |
 
