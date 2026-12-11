@@ -24,7 +24,7 @@ int fail(const Error& e) {
 }
 
 int usage() {
-  std::fprintf(stderr, "error: invalid_argument: usage: chaos_app --bake <video> <project_dir> <out.chaos> [--subject <index>] [--height <m>] [--full-body 0|1] [--hold-deg 0..20] [--deep 1] [--box <frame>,<x1>,<y1>,<x2>,<y2>]...\n");
+  std::fprintf(stderr, "error: invalid_argument: usage: chaos_app --bake <video> <project_dir> <out.chaos> [--subject <index>] [--height <m>] [--full-body 0|1] [--hold-deg 0..20] [--deep 1] [--box <frame>,<x1>,<y1>,<x2>,<y2>]... [--rig <file.fbx>]\n");
   return 1;
 }
 
@@ -71,6 +71,7 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
   std::optional<std::uint32_t> full_body;
   std::optional<float> hold_deg;
   bool deep = false;
+  std::optional<fs::path> rig;
   std::vector<std::string> boxes;  // "<frame> <x1> <y1> <x2> <y2>", the add_subject_box params
   for (int i = 5; i + 1 < argc; i += 2) {
     const std::string_view flag = argv[i], value = argv[i + 1];
@@ -80,6 +81,11 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
     if (flag == "--hold-deg" && (hold_deg = parse<float>(value))) continue;
     if (flag == "--deep" && value == "1") {
       deep = true;
+      continue;
+    }
+    if (flag == "--rig") {
+      std::error_code ec;
+      rig = fs::absolute(value, ec);
       continue;
     }
     if (flag == "--box") {
@@ -100,6 +106,8 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
     if (auto r = p.commands().execute(make_set_subject_height(p.session(), *height)); !r) return fail(r.error());
   if (full_body)
     if (auto r = p.commands().execute(make_set_full_body(p.session(), *full_body == 1)); !r) return fail(r.error());
+  if (rig && rig->string() != p.session().rig_path)
+    if (auto r = p.commands().execute(make_set_rig(p.session(), rig->string())); !r) return fail(r.error());
   if (hold_deg)
     if (auto r = p.commands().execute(make_set_hold_deg(p.session(), *hold_deg)); !r) return fail(r.error());
   if (subject) {
@@ -131,7 +139,15 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
   auto clip = bake_clip(*p.detections(), p.session());
   if (!clip) return fail(clip.error());
   if (auto w = still_subject_warning(*p.detections(), p.session()); !w.empty()) std::printf("warning: %s\n", w.c_str());
-  auto bytes = encode_clip(*clip);
+  auto rig_motion = bake_rig(*clip, p.session());
+  if (!rig_motion) return fail(rig_motion.error());
+  if (*rig_motion) {
+    int mapped = 0;
+    for (std::int16_t m : (*rig_motion)->map) mapped += m >= 0;
+    std::printf("rig: %zu bones, %d of %zu canonical bones mapped\n", (*rig_motion)->clip.bone_names.size(), mapped,
+                (*rig_motion)->map.size());
+  }
+  auto bytes = encode_clip(*clip, {}, *rig_motion ? &**rig_motion : nullptr);
   if (!bytes) return fail(bytes.error());
   if (auto r = write_file_atomic(out, *bytes); !r) return fail(r.error());
   if (auto r = p.save(); !r) return fail(r.error());

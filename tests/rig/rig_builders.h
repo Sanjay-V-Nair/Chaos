@@ -2,10 +2,13 @@
 
 // Rigs built in code for tests: the canonical anthropometric T-pose under other naming conventions, plus extras.
 
+#include "codec/clip.h"
+#include "fbx_text.h"
 #include "rig/rig.h"
 #include "solve/skeleton.h"
 
 #include <array>
+#include <cmath>
 #include <string>
 
 namespace chaos::test {
@@ -56,6 +59,37 @@ inline int add_bone(Rig& r, std::string name, int parent, Vec3 t) {
   r.bind_t.push_back(t);
   r.bind_r.push_back(Quat{});
   return static_cast<int>(r.names.size()) - 1;
+}
+
+// A canonical clip: the 1.75 m T-pose with every bone swinging about a bone-specific axis.
+inline Clip canonical_clip(std::size_t frames, bool posed = true) {
+  const Skeleton s = anthropometric_skeleton(1.75f);
+  Clip c;
+  for (int b = 0; b < kBoneCount; ++b) {
+    c.bone_names.emplace_back(kBoneNames[static_cast<std::size_t>(b)]);
+    c.parents.push_back(kBoneParents[static_cast<std::size_t>(b)]);
+    c.offsets.push_back(s.offsets[static_cast<std::size_t>(b)]);
+  }
+  c.rate_hz = 30;
+  for (std::size_t f = 0; f < frames; ++f) {
+    const float t = static_cast<float>(f) * 0.37f;
+    c.root.push_back(s.offsets[Hips] + Vec3{0.1f * t, 0, 0.2f * t});
+    for (int b = 0; b < kBoneCount; ++b) {
+      const float k = static_cast<float>(b);
+      c.rotations.push_back(posed ? axis_angle(normalize(Vec3{std::sin(k), std::cos(2 * k), 0.5f}), 0.8f * std::sin(t + k)) : Quat{});
+      c.confidence.push_back(0.5f);
+    }
+    c.contacts.push_back(0);
+  }
+  return c;
+}
+
+// The canonical T-pose as Mixamo-named FBX nodes, in centimetres.
+inline std::vector<FbxNode> mixamo_fbx_nodes() {
+  const Rig r = canonical_rig(kMixamo);
+  std::vector<FbxNode> n;
+  for (std::size_t b = 0; b < r.names.size(); ++b) n.push_back({r.names[b], r.parents[b], r.bind_t[b] * 100.0f});
+  return n;
 }
 
 }  // namespace chaos::test

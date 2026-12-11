@@ -74,3 +74,17 @@ TEST_CASE("joint1..joint22 maps by topology and direction and is flagged ambiguo
   }
   CHECK(m.ambiguous);
 }
+
+TEST_CASE("bone fixes override the automatic mapping", "[bonemap]") {
+  const Rig r = test::canonical_rig(test::kMixamo);
+  const BoneMap automatic = map_bones(r);
+  const std::vector<BoneFix> fixes{{LeftToes, ""}, {LeftHand, "mixamorig:LeftForeArm"}};
+  const auto fixed = apply_fixes(automatic, r, fixes);
+  REQUIRE(fixed.has_value());
+  CHECK(fixed->rig_bone[LeftToes] == -1);
+  CHECK(fixed->rig_bone[LeftHand] == LeftLowerArm);
+  CHECK(fixed->rig_bone[LeftLowerArm] == -1);  // a rig bone drives one canonical bone
+  CHECK_FALSE(fixed->ambiguous);  // the user has looked at it
+  const std::vector<BoneFix> unknown{{Head, "Tail"}};
+  CHECK_FALSE(apply_fixes(automatic, r, unknown).has_value());
+}

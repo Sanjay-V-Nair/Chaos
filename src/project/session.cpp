@@ -99,7 +99,54 @@ class SetContact : public Command {
   ContactOverride o_;
 };
 
+class SetRig : public Command {
+ public:
+  SetRig(SessionModel& m, std::string path) : m_(m), new_(std::move(path)) {}
+  std::string_view name() const override { return "set_rig"; }
+  std::string params() const override { return new_; }
+  Result<void> apply() override {
+    old_path_ = std::exchange(m_.rig_path, new_);
+    old_fixes_ = std::exchange(m_.bone_fixes, {});
+    return {};
+  }
+  void revert() override {
+    m_.rig_path = old_path_;
+    m_.bone_fixes = old_fixes_;
+  }
+
+ private:
+  SessionModel& m_;
+  std::string new_, old_path_;
+  std::vector<BoneFix> old_fixes_;
+};
+
+class MapBone : public Command {
+ public:
+  MapBone(SessionModel& m, BoneFix fix) : m_(m), fix_(std::move(fix)) {}
+  std::string_view name() const override { return "map_bone"; }
+  std::string params() const override {
+    return std::string(kBoneNames[static_cast<std::size_t>(fix_.bone)]) + " " + (fix_.rig_name.empty() ? "-" : fix_.rig_name);
+  }
+  Result<void> apply() override {
+    if (fix_.bone < 0 || fix_.bone >= kBoneCount) return std::unexpected(make_error(Errc::invalid_argument, "map_bone: unknown canonical bone"));
+    old_ = m_.bone_fixes;
+    const auto it = std::find_if(m_.bone_fixes.begin(), m_.bone_fixes.end(), [&](const BoneFix& f) { return f.bone == fix_.bone; });
+    if (it != m_.bone_fixes.end()) *it = fix_;
+    else m_.bone_fixes.push_back(fix_);
+    return {};
+  }
+  void revert() override { m_.bone_fixes = old_; }
+
+ private:
+  SessionModel& m_;
+  BoneFix fix_;
+  std::vector<BoneFix> old_;
+};
+
 }  // namespace
+
+std::unique_ptr<Command> make_set_rig(SessionModel& m, std::string path) { return std::make_unique<SetRig>(m, std::move(path)); }
+std::unique_ptr<Command> make_map_bone(SessionModel& m, BoneFix fix) { return std::make_unique<MapBone>(m, std::move(fix)); }
 
 class SetFullBody : public Command {
  public:
@@ -211,6 +258,17 @@ std::unique_ptr<Command> make_select_subject(SessionModel& m, SubjectChoice c) {
 
 CommandRegistry make_session_registry(SessionModel& m) {
   CommandRegistry reg;
+  reg.add("set_rig", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
+    return make_set_rig(m, std::string(params));
+  });
+  reg.add("map_bone", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
+    const auto space = params.find(' ');
+    if (space == std::string_view::npos || space + 1 == params.size()) return bad("map_bone", params);
+    const auto bone = std::find(kBoneNames.begin(), kBoneNames.end(), params.substr(0, space));
+    if (bone == kBoneNames.end()) return bad("map_bone", params);
+    const std::string_view rig = params.substr(space + 1);
+    return make_map_bone(m, {static_cast<int>(bone - kBoneNames.begin()), rig == "-" ? std::string() : std::string(rig)});
+  });
   reg.add("set_subject_height", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
     float v = 0;
     if (!parse_whole(params, v) || !(v >= kMinSubjectHeight && v <= kMaxSubjectHeight))

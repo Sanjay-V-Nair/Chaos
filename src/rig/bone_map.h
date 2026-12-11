@@ -8,6 +8,7 @@
 #include "solve/skeleton.h"
 
 #include <array>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -23,5 +24,15 @@ struct BoneMap {
 std::string normalized_bone_name(std::string_view name);
 
 BoneMap map_bones(const Rig& rig);
+
+// The user's correction for one canonical bone: a rig bone name, or "" for unmapped.
+struct BoneFix {
+  int bone = 0;
+  std::string rig_name;
+};
+
+// Applies fixes in order. A fixed rig bone is taken from any other canonical bone mapped to it. Any fix means the
+// user has reviewed the mapping, so it is no longer ambiguous. invalid_argument for a name the rig does not have.
+Result<BoneMap> apply_fixes(BoneMap map, const Rig& rig, std::span<const BoneFix> fixes);
 
 }  // namespace chaos

@@ -22,7 +22,7 @@ Pipeline: decode (FFmpeg) → person boxes (YOLOX, HumanArt) → 2D joints (RTMP
   (`Unable to reach MTLCompilerService`) and model tests fail.
 - App: `build/release/src/app/chaos_app` (window). CLI:
   - `chaos_app --eval <video> <project_dir> [--height m] [--deep 1]` prints frames, skate, flips, jitter p95, shots, camera_moving.
-  - `chaos_app --bake <video> <project_dir> <out.chaos> [--subject i] [--height m] [--full-body 0|1] [--hold-deg 0..20] [--deep 1] [--box f,x1,y1,x2,y2]...`
+  - `chaos_app --bake <video> <project_dir> <out.chaos> [--subject i] [--height m] [--full-body 0|1] [--hold-deg 0..20] [--deep 1] [--box f,x1,y1,x2,y2]... [--rig file.fbx]`
 - Models download at configure time into `.models/` (git-ignored; SAM 3D Body is about 3 GB).
 - Sample clips: `SampleTests/test.mp4` (clean, the reference "good" clip), `SampleTests/BlackWidowTrim.mov`
   (inverted landing, hard), `SampleTests/test.mov` (Iron Man hover, flip, landing; hard).

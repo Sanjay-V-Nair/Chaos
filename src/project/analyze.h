@@ -32,6 +32,8 @@ Result<DetectionCache> analyze_video(const std::filesystem::path& video, const s
 Result<SolvedClip> solve_session(const DetectionCache& cache, const SessionModel& session);
 // solve_session → Clip with the canonical skeleton.
 Result<Clip> bake_clip(const DetectionCache& cache, const SessionModel& session);
+// The canonical clip on the session's rig (load_fbx → map_bones → apply_fixes → retarget); nullopt without a rig.
+Result<std::optional<RigMotion>> bake_rig(const Clip& canonical, const SessionModel& session);
 
 inline constexpr float kMin3dBoxScore = 0.5f;  // fast analysis: weaker boxes keep 2D only
 

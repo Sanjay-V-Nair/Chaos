@@ -1,5 +1,8 @@
 #include "project/analyze.h"
 
+#include "rig/fbx_import.h"
+#include "rig/retarget.h"
+
 #include "core/log.h"
 #include "media/shot_cuts.h"
 #include "media/video_decoder.h"
@@ -241,6 +244,17 @@ std::string still_subject_warning(const DetectionCache& cache, const SessionMode
   }
   if (height <= 0 || std::max(hi_x - lo_x, hi_y - lo_y) >= 0.25f * height) return {};
   return "the subject hardly moves: pick another person or draw a box around the performer";
+}
+
+Result<std::optional<RigMotion>> bake_rig(const Clip& canonical, const SessionModel& session) {
+  if (session.rig_path.empty()) return std::optional<RigMotion>{};
+  auto rig = load_fbx(session.rig_path);
+  if (!rig) return std::unexpected(rig.error());
+  auto map = apply_fixes(map_bones(*rig), *rig, session.bone_fixes);
+  if (!map) return std::unexpected(map.error());
+  auto clip = retarget(canonical, *rig, *map);
+  if (!clip) return std::unexpected(clip.error());
+  return std::optional<RigMotion>{RigMotion{std::move(*clip), {map->rig_bone.begin(), map->rig_bone.end()}}};
 }
 
 }  // namespace chaos

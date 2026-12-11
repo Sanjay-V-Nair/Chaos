@@ -129,3 +129,34 @@ TEST_CASE("box_at interpolates between keyframes and is empty outside them") {
   CHECK(chaos::box_at(one, 3).has_value());
   CHECK_FALSE(chaos::box_at(one, 4).has_value());
 }
+
+TEST_CASE("set_rig and map_bone round-trip through the command log", "[session]") {
+  chaos::SessionModel m;
+  chaos::CommandStack stack;
+  REQUIRE(stack.execute(chaos::make_set_rig(m, "/tmp/my rigs/hero.fbx")).has_value());
+  CHECK(stack.log().back() == "exec\tset_rig\t/tmp/my rigs/hero.fbx");
+  REQUIRE(stack.execute(chaos::make_map_bone(m, {chaos::LeftHand, "Bip01 L Hand"})).has_value());
+  CHECK(stack.log().back() == "exec\tmap_bone\tLeftHand Bip01 L Hand");
+  REQUIRE(stack.execute(chaos::make_map_bone(m, {chaos::Head, ""})).has_value());
+  CHECK(stack.log().back() == "exec\tmap_bone\tHead -");
+  REQUIRE(stack.execute(chaos::make_map_bone(m, {chaos::LeftHand, "Bip01 L Finger0"})).has_value());
+  REQUIRE(m.bone_fixes.size() == 2);  // a later fix for the same bone replaces it
+  CHECK(m.bone_fixes[0].rig_name == "Bip01 L Finger0");
+
+  chaos::SessionModel fresh;
+  auto reg = chaos::make_session_registry(fresh);
+  chaos::CommandStack replayed;
+  REQUIRE(chaos::CommandStack::replay(stack.log(), reg, replayed).has_value());
+  CHECK(fresh.rig_path == "/tmp/my rigs/hero.fbx");
+  REQUIRE(fresh.bone_fixes.size() == 2);
+  CHECK(fresh.bone_fixes[1].bone == chaos::Head);
+  CHECK(fresh.bone_fixes[1].rig_name.empty());
+
+  REQUIRE(stack.undo().has_value());
+  CHECK(m.bone_fixes[0].rig_name == "Bip01 L Hand");
+  REQUIRE(stack.execute(chaos::make_set_rig(m, "/tmp/other.fbx")).has_value());
+  CHECK(m.bone_fixes.empty());  // fixes belong to the old rig
+  REQUIRE(stack.undo().has_value());
+  CHECK(m.bone_fixes.size() == 2);
+  for (const char* p : {"Tail x", "", "LeftHand"}) CHECK(reg.make("map_bone", p).error().code == chaos::Errc::invalid_argument);
+}

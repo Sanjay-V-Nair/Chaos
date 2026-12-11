@@ -6,6 +6,7 @@
 #include "command/command_stack.h"
 #include "pose2d/subject_track.h"
 #include "solve/contact_types.h"
+#include "rig/bone_map.h"
 #include "solve/solve_clip.h"
 
 #include <array>
@@ -33,6 +34,8 @@ struct SessionModel {
   bool full_body = false;  // false: only bones seen in the video move; true: unseen parts keep the network's guess
   std::vector<SubjectBox> subject_boxes;  // sorted by frame, at most one per frame
   float hold_deg = kHoldDeg;              // 0..kMaxHoldDeg; 0 turns holding still bones off
+  std::string rig_path;                   // the user's FBX rig; empty = none
+  std::vector<BoneFix> bone_fixes;        // corrections to the automatic bone map, one per canonical bone
 };
 
 // "set_subject_height", params e.g. "1.82"
@@ -47,6 +50,10 @@ std::unique_ptr<Command> make_set_contact(SessionModel& m, ContactOverride o);
 std::unique_ptr<Command> make_set_full_body(SessionModel& m, bool on);
 // "set_hold_deg", params e.g. "6"; 0..kMaxHoldDeg
 std::unique_ptr<Command> make_set_hold_deg(SessionModel& m, float deg);
+// "set_rig", params: the FBX path (may hold spaces; empty clears). Clears the bone fixes, which belong to a rig.
+std::unique_ptr<Command> make_set_rig(SessionModel& m, std::string path);
+// "map_bone", params "<canonical bone name> <rig bone name, may hold spaces | ->"; replaces a fix for the same bone
+std::unique_ptr<Command> make_map_bone(SessionModel& m, BoneFix fix);
 // "add_subject_box", params "<frame> <x1> <y1> <x2> <y2>"; replaces a box on the same frame
 std::unique_ptr<Command> make_add_subject_box(SessionModel& m, SubjectBox b);
 // "clear_subject_boxes", no params

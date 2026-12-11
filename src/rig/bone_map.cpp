@@ -185,4 +185,21 @@ BoneMap map_bones(const Rig& rig) {
   return m;
 }
 
+Result<BoneMap> apply_fixes(BoneMap map, const Rig& rig, std::span<const BoneFix> fixes) {
+  for (const BoneFix& fix : fixes) {
+    if (fix.bone < 0 || fix.bone >= kBoneCount) return std::unexpected(make_error(Errc::invalid_argument, "bone fix outside the skeleton"));
+    std::int16_t r = -1;
+    if (!fix.rig_name.empty()) {
+      const auto it = std::find(rig.names.begin(), rig.names.end(), fix.rig_name);
+      if (it == rig.names.end()) return std::unexpected(make_error(Errc::invalid_argument, "the rig has no bone named '" + fix.rig_name + "'"));
+      r = static_cast<std::int16_t>(it - rig.names.begin());
+      for (auto& other : map.rig_bone)
+        if (other == r) other = -1;
+    }
+    map.rig_bone[static_cast<std::size_t>(fix.bone)] = r;
+  }
+  if (!fixes.empty()) map.ambiguous = false;
+  return map;
+}
+
 }  // namespace chaos
