@@ -4,6 +4,7 @@
 
 #include <ufbx.h>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <unordered_map>
@@ -28,13 +29,15 @@ Result<Rig> import_fbx(std::span<const std::byte> bytes) {
                                                                      &ufbx_free_scene);
   if (!scene) return bad(std::string(error.description.data, error.description.length));
 
-  // Bones in scene order: ufbx lists every parent before its children.
+  // Bones sorted by depth (stable), so every parent comes before its children whatever the scene order.
+  std::vector<const ufbx_node*> bones;
+  for (std::size_t i = 0; i < scene->nodes.count; ++i)
+    if (scene->nodes.data[i]->bone) bones.push_back(scene->nodes.data[i]);
+  std::stable_sort(bones.begin(), bones.end(), [](const ufbx_node* a, const ufbx_node* b) { return a->node_depth < b->node_depth; });
   Rig rig;
   std::vector<ufbx_transform> world;
   std::unordered_map<const ufbx_node*, std::int16_t> index;
-  for (std::size_t i = 0; i < scene->nodes.count; ++i) {
-    const ufbx_node* n = scene->nodes.data[i];
-    if (!n->bone) continue;
+  for (const ufbx_node* n : bones) {
     if (rig.names.size() == kMaxRigBones) return bad("more than 1024 bones");
     const ufbx_transform w = ufbx_matrix_to_transform(&n->node_to_world);
     const double s = w.scale.x;

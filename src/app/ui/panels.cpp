@@ -11,8 +11,10 @@
 namespace chaos {
 
 std::vector<LineVertex> viewport_lines(const AppModel& model) {
-  if (!model.clip || model.clip->frames() == 0) return skeleton_lines({}, {}, {});
-  const Clip& clip = *model.clip;
+  const bool rig = model.show_rig && model.rig_clip;
+  const std::optional<Clip>& shown = rig ? model.rig_clip : model.clip;
+  if (!shown || shown->frames() == 0) return skeleton_lines({}, {}, {});
+  const Clip& clip = *shown;
   const std::size_t bones = clip.bone_names.size();
   const std::size_t f = frame_at(clip, model.playback.time_s);
   // Forward kinematics; parents come before children.
@@ -25,7 +27,7 @@ std::vector<LineVertex> viewport_lines(const AppModel& model) {
     pos[b] = p < 0 ? clip.root[f] : pos[p] + rotate(world[p], clip.offsets[b]);
   }
   auto lines = skeleton_lines(pos, std::span(clip.confidence).subspan(f * bones, bones), clip.parents);
-  if (bones != kBoneCount) return lines;  // stubs and contacts need the canonical skeleton
+  if (rig || bones != kBoneCount) return lines;  // stubs and contacts need the canonical skeleton
 
   // End stubs: the canonical skeleton has no joint at the head top, finger tips or toe tips.
   const float h = length(clip.offsets[LeftLowerLeg]) / 0.245f;  // thigh = 0.245 H
@@ -58,6 +60,7 @@ void Panels::draw(const AppModel& model, AppController& controller) {
   export_panel(model, controller);
   contacts_panel(model, controller);
   video_panel(model, controller);
+  rig_panel(model, controller);
   status_bar(model);
   camera_input();
 }
@@ -251,6 +254,53 @@ void Panels::contacts_panel(const AppModel& model, AppController& controller) {
     contact_frame_ = f;
   } else {
     ImGui::TextDisabled("No clip loaded");
+  }
+  ImGui::End();
+}
+
+void Panels::rig_panel(const AppModel& model, AppController& controller) {
+  ImGui::Begin("Rig");
+  ImGui::InputText("FBX", rig_path_.data(), rig_path_.size());
+  ImGui::BeginDisabled(!model.clip || !model.project);
+  if (ImGui::Button("Load rig")) controller.load_rig(rig_path_.data());
+  ImGui::EndDisabled();
+  if (!model.rig || !model.bone_map) {
+    ImGui::TextDisabled("No rig loaded.");
+    ImGui::End();
+    return;
+  }
+  const Rig& rig = *model.rig;
+  const BoneMap& map = *model.bone_map;
+  bool show = model.show_rig;
+  if (ImGui::Checkbox("Show rig", &show)) controller.set_show_rig(show);
+  ImGui::SameLine();
+  ImGui::Text("%zu bones", rig.names.size());
+  if (map.ambiguous) {
+    ImGui::TextColored({1.0f, 0.8f, 0.2f, 1.0f}, "Check the mapping: some bones were matched by shape, not name.");
+    // Any fix marks the mapping as reviewed; re-stating Hips changes nothing else.
+    if (ImGui::Button("Mapping looks right") && map.rig_bone[Hips] >= 0)
+      controller.map_bone(Hips, rig.names[static_cast<std::size_t>(map.rig_bone[Hips])]);
+  }
+  if (ImGui::BeginTable("bones", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0, 360})) {
+    for (int b = 0; b < kBoneCount; ++b) {
+      const auto bi = static_cast<std::size_t>(b);
+      ImGui::TableNextRow();
+      ImGui::TableSetColumnIndex(0);
+      ImGui::TextUnformatted(kBoneNames[bi].data());
+      ImGui::TableSetColumnIndex(1);
+      const int current = map.rig_bone[bi];
+      ImGui::PushID(b);
+      ImGui::SetNextItemWidth(-1);
+      if (ImGui::BeginCombo("##rig", current < 0 ? "(none)" : rig.names[static_cast<std::size_t>(current)].c_str())) {
+        if (ImGui::Selectable("(none)", current < 0) && current >= 0) controller.map_bone(b, "");
+        for (std::size_t r = 0; r < rig.names.size(); ++r)
+          if (ImGui::Selectable(rig.names[r].c_str(), static_cast<int>(r) == current) && static_cast<int>(r) != current)
+            controller.map_bone(b, rig.names[r]);
+        ImGui::EndCombo();
+      }
+      ImGui::PopID();
+    }
+    ImGui::EndTable();
   }
   ImGui::End();
 }

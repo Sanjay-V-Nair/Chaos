@@ -3,6 +3,7 @@
 #include "codec/clip_codec.h"
 #include "project/analyze.h"
 #include "project/project.h"
+#include "rig/bone_map.h"
 
 #include <atomic>
 #include <memory>
@@ -38,6 +39,10 @@ struct AppModel {
   std::atomic<bool> busy{false};
   Progress progress;
   std::optional<VideoStill> still;  // frame shown in the video view
+  std::optional<Rig> rig;           // the session's FBX rig, loaded on bake
+  std::optional<BoneMap> bone_map;  // automatic mapping with the session's fixes
+  std::optional<Clip> rig_clip;     // clip retargeted onto the rig
+  bool show_rig = false;            // viewport draws rig_clip instead of clip
 };
 
 }  // namespace chaos

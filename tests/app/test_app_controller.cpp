@@ -2,6 +2,8 @@
 #include "codec/clip_codec.h"
 #include "codec/error_metric.h"
 #include "../media/synth_video.h"
+#include "../rig/rig_builders.h"
+#include "core/file_io.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -152,4 +154,44 @@ TEST_CASE("controller shows a video frame and tracks a drawn box into the subjec
   CHECK(model.project->session().subject->index == 0);
   CHECK(model.project->detections()->frames[0][0].box_score == kDrawnBoxScore);
   CHECK(model.clip);
+}
+
+TEST_CASE("controller loads a rig, maps it and exports RIGS") {
+  const fs::path dir = fresh_dir("chaos_ctrl_rig");
+  const fs::path rig = fs::temp_directory_path() / "chaos_ctrl_rig.fbx";
+  {
+    const std::string text = test::fbx_text(test::mixamo_fbx_nodes());
+    REQUIRE(write_file_atomic(rig, std::span(reinterpret_cast<const std::byte*>(text.data()), text.size())).has_value());
+  }
+  AppModel model;
+  AppController c(model, kModels);
+  c.new_project(dir, CHAOS_DEMO_IMAGE);
+  c.start_analysis();
+  tick_until_idle(model, c);
+  REQUIRE(model.clip);
+
+  c.load_rig(rig);
+  INFO(model.status);
+  REQUIRE(model.rig);
+  REQUIRE(model.bone_map);
+  REQUIRE(model.rig_clip);
+  CHECK(model.rig_clip->frames() == model.clip->frames());
+  CHECK_FALSE(model.bone_map->ambiguous);
+
+  c.map_bone(LeftToes, "");
+  CHECK(model.bone_map->rig_bone[LeftToes] == -1);
+  c.export_clip("rigged");
+  const auto bytes = read_file(model.project->export_path("rigged"));
+  REQUIRE(bytes.has_value());
+  const auto back = decode_rig(*bytes);
+  REQUIRE(back.has_value());
+  REQUIRE(back->has_value());
+  CHECK((*back)->map[LeftToes] == -1);
+  CHECK((*back)->clip.bone_names[static_cast<std::size_t>((*back)->map[Hips])] == "mixamorig:Hips");
+
+  c.undo();  // the fix
+  CHECK(model.rig->names[static_cast<std::size_t>(model.bone_map->rig_bone[LeftToes])] == "mixamorig:LeftToeBase");
+  c.undo();  // the rig
+  CHECK_FALSE(model.rig);
+  CHECK_FALSE(model.rig_clip);
 }

@@ -38,6 +38,9 @@ class AppController {
   void set_subject_height(float metres);  // command, then re-bake
   void set_hold_deg(float deg);           // command, then re-bake
   void set_contact(ContactOverride o);    // command, then re-bake
+  void load_rig(const std::filesystem::path& fbx);  // set_rig command, then re-bake; shows the rig
+  void map_bone(int canonical, std::string rig_name);  // map_bone command ("" = unmapped), then re-bake
+  void set_show_rig(bool on) { model_.show_rig = on && model_.rig_clip; }
   void undo();
   void redo();
   void export_clip(std::string_view name);  // write_file_atomic to the project's export_path
@@ -50,6 +53,7 @@ class AppController {
   void report(const Error& e);
   void after_command(const Result<void>& r);
   void rebake();
+  void rebake_rig();  // session rig → model.rig, bone_map, rig_clip (cleared without a rig)
   void apply_analysis(Result<DetectionCache> result);
   using Job = std::function<Result<DetectionCache>(PoseEstimator&, BodyEstimator&)>;
   void start_job(std::string status, Job job);

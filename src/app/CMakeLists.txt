@@ -16,7 +16,7 @@ endforeach()
 add_library(chaos_app_lib STATIC vk_context.cpp imgui_layer.cpp orbit_camera.cpp skeleton_renderer.cpp
   ui/app_controller.cpp ui/panels.cpp ${_shader_incs})
 target_include_directories(chaos_app_lib PRIVATE ${_shader_dir})
-target_link_libraries(chaos_app_lib PUBLIC chaos_core chaos_project_analyze imgui glfw vk-bootstrap::vk-bootstrap Vulkan::Vulkan)
+target_link_libraries(chaos_app_lib PUBLIC chaos_core chaos_project_analyze chaos_rig imgui glfw vk-bootstrap::vk-bootstrap Vulkan::Vulkan)
 target_compile_options(chaos_app_lib PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 
 add_executable(chaos_app main.cpp bake_cli.cpp)

@@ -31,6 +31,7 @@ class Panels {
   void export_panel(const AppModel& model, AppController& controller);
   void contacts_panel(const AppModel& model, AppController& controller);
   void video_panel(const AppModel& model, AppController& controller);
+  void rig_panel(const AppModel& model, AppController& controller);
   void status_bar(const AppModel& model);
   void camera_input();
 
@@ -47,6 +48,7 @@ class Panels {
   std::array<char, 1024> video_path_{};
   std::array<char, 128> export_name_{"take1"};
   std::array<char, 1024> chaos_path_{};
+  std::array<char, 1024> rig_path_{};
   float height_m_ = 1.75f;
   float hold_deg_ = kHoldDeg;
 };

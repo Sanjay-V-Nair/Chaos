@@ -2,6 +2,8 @@
 
 #include "core/file_io.h"
 #include "project/session.h"
+#include "rig/fbx_import.h"
+#include "rig/retarget.h"
 
 #include <algorithm>
 #include <cmath>
@@ -190,7 +192,41 @@ void AppController::rebake() {
     return report(clip.error());
   }
   model_.clip = std::move(*clip);
+  rebake_rig();
   if (auto w = still_subject_warning(*model_.project->detections(), model_.project->session()); !w.empty()) model_.status = w;
+}
+
+void AppController::rebake_rig() {
+  model_.rig.reset();
+  model_.bone_map.reset();
+  model_.rig_clip.reset();
+  const SessionModel& s = model_.project->session();
+  if (s.rig_path.empty() || !model_.clip) {
+    model_.show_rig = false;
+    return;
+  }
+  auto rig = load_fbx(s.rig_path);
+  if (!rig) return report(rig.error());
+  auto map = apply_fixes(map_bones(*rig), *rig, s.bone_fixes);
+  if (!map) return report(map.error());
+  auto clip = retarget(*model_.clip, *rig, *map);
+  if (!clip) return report(clip.error());
+  model_.rig = std::move(*rig);
+  model_.bone_map = *map;
+  model_.rig_clip = std::move(*clip);
+  if (map->ambiguous) model_.status = "check the bone mapping in the Rig panel";
+}
+
+void AppController::load_rig(const std::filesystem::path& fbx) {
+  if (!model_.project || refuse_if_busy()) return;
+  std::error_code ec;
+  after_command(model_.project->commands().execute(make_set_rig(model_.project->session(), std::filesystem::absolute(fbx, ec).string())));
+  model_.show_rig = model_.rig_clip.has_value();
+}
+
+void AppController::map_bone(int canonical, std::string rig_name) {
+  if (!model_.project || refuse_if_busy()) return;
+  after_command(model_.project->commands().execute(make_map_bone(model_.project->session(), {canonical, std::move(rig_name)})));
 }
 
 void AppController::after_command(const Result<void>& r) {
@@ -237,7 +273,9 @@ void AppController::export_clip(std::string_view name) {
   }
   if (name.empty() || name.front() == '.' || name.find_first_of("/\\") != std::string_view::npos)
     return report(make_error(Errc::invalid_argument, "export name must be a plain file name"));
-  auto bytes = encode_clip(*model_.clip);
+  std::optional<RigMotion> rig;
+  if (model_.rig_clip && model_.bone_map) rig = RigMotion{*model_.rig_clip, {model_.bone_map->rig_bone.begin(), model_.bone_map->rig_bone.end()}};
+  auto bytes = encode_clip(*model_.clip, {}, rig ? &*rig : nullptr);
   if (!bytes) return report(bytes.error());
   const auto path = model_.project->export_path(name);
   if (auto r = write_file_atomic(path, *bytes); !r) return report(r.error());
