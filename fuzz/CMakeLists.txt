@@ -8,3 +8,8 @@ add_executable(fuzz_detections fuzz_detections.cpp ${PROJECT_SOURCE_DIR}/src/pos
 target_include_directories(fuzz_detections PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(fuzz_detections PRIVATE chaos_codec chaos_core)
 target_link_options(fuzz_detections PRIVATE -fsanitize=fuzzer)
+
+# Codec v1 payload decoders behind valid chunk hashes.
+add_executable(fuzz_clip fuzz_clip.cpp)
+target_link_libraries(fuzz_clip PRIVATE chaos_codec)
+target_link_options(fuzz_clip PRIVATE -fsanitize=fuzzer)

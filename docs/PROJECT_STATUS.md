@@ -96,6 +96,14 @@ official ASF/AMC files from mocap.cs.cmu.edu (subject 2 walk/run/jump/punch, sub
 Gate met: codec v1 stays within 0.01 cm on every clip. Size is on par with ACL on CMU (0.95–1.03×), smaller on
 most own clips; test.mov is 1.25× ACL (mostly held bones, where ACL's constant handling wins).
 
+### Reader fuzzing (phase 3, 2026-12-11)
+
+ASan + UBSan, libFuzzer, 15 minutes each, no crashes:
+
+- `fuzz_container` on `fuzz/corpus` (now with a v1 clip): 216 M runs.
+- `fuzz_clip` (new): swaps one chunk of a valid v1 clip for fuzzer bytes and re-hashes, so `decode_clip` sees
+  hostile SKEL/TRAK/SEGM/CONF/CNTC/META payloads directly: 45 M runs. Seeds in `fuzz/corpus_clip`.
+
 ## Findings
 
 - Single-camera capture cannot be perfect: depth and hidden limbs are guesses. Visible-only mode stops
