@@ -93,10 +93,12 @@ at its bind offset.
 |---|---|
 | 2 | u16 layout = 1 |
 | 2 | u16 bone count, equal to SKEL's |
-| per track | u8 class: 0 default (identity rotation / zero translation), 1 constant, 2 animated; class 1 adds 3 × f32 value |
+| per track | u8 class: 0 default (identity rotation / zero translation), 1 constant, 2 animated; class 1 adds 4 × f32 quaternion x, y, z, w (a reader normalizes it) for a rotation, 3 × f32 x, y, z for the root translation |
 
-Rotations are stored as x, y, z of the unit quaternion with the sign chosen so w ≥ 0; a reader rebuilds
-w = sqrt(max(0, 1 − x² − y² − z²)) and normalizes.
+An animated rotation is stored per segment as three of its four components (x, y, z, w order) with one dropped,
+the sign chosen so the dropped component is ≥ 0. A reader rebuilds the dropped one as
+sqrt(max(0, 1 − a² − b² − c²)) and normalizes. The encoder drops the component whose smallest magnitude over the
+segment is largest, so the rebuild stays accurate when a rotation nears a half turn.
 
 `SEGM` (critical):
 
@@ -108,16 +110,19 @@ w = sqrt(max(0, 1 − x² − y² − z²)) and normalizes.
 | 8 | f64 time of frame 0, seconds |
 | 2 | u16 animated track count A, equal to TRAK's class-2 count |
 | 4 | u32 segment count S = ceil(F / 16) |
-| A × 24 | per animated track (TRAK order), per component x, y, z: f32 clip-range min, f32 extent (≥ 0) |
+| 32 or 24 per animated track | per animated track (TRAK order): f32 clip-range min and f32 extent (≥ 0) per component, x, y, z, w for a rotation (32 bytes), x, y, z for the root translation (24 bytes). A component's range covers the frames where it is stored |
 | S × 4 | u32 segment offsets from the start of segment data, non-decreasing, each ≤ the data size |
 | rest | segment data |
 
 Segment k covers frames [16k, min(16k + 16, F)). It holds:
 
 1. ceil(A / 2) bytes of bit-rate indices, 4 bits per animated track, low nibble first.
-2. Per animated track: rate index 0 → 3 × u16 values; index 1..14 → 3 × u8 segment-range min then 3 × u8 extent;
+2. ceil(A / 4) bytes of dropped components, 2 bits per animated track (0 x, 1 y, 2 z, 3 w), lowest bits first.
+   The root translation's entry is 3 and ignored.
+3. Per animated track: rate index 0 → 3 × u16 values; index 1..14 → 3 × u8 segment-range min then 3 × u8 extent;
    index 15 → nothing.
-3. Bit-packed samples, least-significant bit first, track-major then frame then x, y, z, padded to a byte. Index 0
+4. Bit-packed samples, least-significant bit first, track-major then frame then the three stored components,
+   padded to a byte. Index 0
    tracks have no samples.
 
 Bit-rate index → bits: 0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 23.

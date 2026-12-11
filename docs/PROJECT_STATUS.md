@@ -70,7 +70,7 @@ Pipeline: decode (FFmpeg) → person boxes (YOLOX, HumanArt) → 2D joints (RTMP
 
 | Clip | Result | Notes |
 |---|---|---|
-| test.mp4 | flips 0, jitter p95 2.13°, skate 0 | Good. Analysis 214 s on CPU |
+| test.mp4 | 303 | 22 | 110292 | 19834 | 21051 | 0.94 | 0.0099 | 0.0128 |
 | BlackWidowTrim.mov (deep, subject 0) | flips 16, jitter p95 13.3°, skate 0 | Was 21 / 21.7°. She is now found from frame 0 |
 | test.mov with drawn boxes (frames 0, 45) | flips 0, jitter p95 0.54° | Without boxes the subject was a display-case suit |
 
@@ -83,18 +83,18 @@ official ASF/AMC files from mocap.cs.cmu.edu (subject 2 walk/run/jump/punch, sub
 
 | clip | frames | bones | raw bytes | v1 bytes | ACL bytes | v1/ACL | v1 max err cm | ACL max err cm |
 |---|---|---|---|---|---|---|---|---|
-| CMU 02_01 walk | 343 | 31 | 174244 | 32881 | 32621 | 1.01 | 0.0100 | 0.0160 |
-| CMU 02_03 run | 173 | 31 | 87884 | 16998 | 17850 | 0.95 | 0.0100 | 0.0146 |
-| CMU 02_04 jump | 483 | 31 | 245364 | 45888 | 44727 | 1.03 | 0.0100 | 0.0138 |
-| CMU 02_05 punch | 1854 | 31 | 941832 | 158670 | 160405 | 0.99 | 0.0100 | 0.0134 |
-| CMU 05_01 dance | 598 | 31 | 303784 | 55617 | 55339 | 1.01 | 0.0100 | 0.0140 |
-| Landing.mp4 | 51 | 22 | 18564 | 2824 | 3783 | 0.75 | 0.0100 | 0.0140 |
-| test.mp4 | 303 | 22 | 110292 | 20090 | 21051 | 0.95 | 0.0100 | 0.0128 |
-| BlackWidowTrim.mov (deep, subject 0) | 55 | 22 | 20020 | 5049 | 5664 | 0.89 | 0.0099 | 0.0106 |
-| test.mov (drawn boxes) | 109 | 22 | 39676 | 3555 | 2853 | 1.25 | 0.0095 | 0.0090 |
+| CMU 02_01 walk | 343 | 31 | 174244 | 32821 | 32621 | 1.01 | 0.0100 | 0.0160 |
+| CMU 02_03 run | 173 | 31 | 87884 | 18302 | 17850 | 1.03 | 0.0100 | 0.0146 |
+| CMU 02_04 jump | 483 | 31 | 245364 | 45811 | 44727 | 1.02 | 0.0100 | 0.0138 |
+| CMU 02_05 punch | 1854 | 31 | 941832 | 160907 | 160405 | 1.00 | 0.0100 | 0.0134 |
+| CMU 05_01 dance | 598 | 31 | 303784 | 56082 | 55339 | 1.01 | 0.0100 | 0.0140 |
+| Landing.mp4 | 51 | 22 | 18564 | 3154 | 3783 | 0.83 | 0.0098 | 0.0140 |
+| test.mp4 | 303 | 22 | 110292 | 19834 | 21051 | 0.94 | 0.0099 | 0.0128 |
+| BlackWidowTrim.mov (deep, subject 0) | 55 | 22 | 20020 | 5233 | 5664 | 0.92 | 0.0100 | 0.0106 |
+| test.mov (drawn boxes) | 109 | 22 | 39676 | 3655 | 2853 | 1.28 | 0.0097 | 0.0090 |
 
-Gate met: codec v1 stays within 0.01 cm on every clip. Size is on par with ACL on CMU (0.95–1.03×), smaller on
-most own clips; test.mov is 1.25× ACL (mostly held bones, where ACL's constant handling wins).
+Gate met: codec v1 stays within 0.01 cm on every clip. Size is on par with ACL on CMU (1.00–1.03×), smaller on
+most own clips; test.mov is 1.28× ACL (mostly held bones, where ACL's constant handling wins).
 
 ### Reader fuzzing (phase 3, 2026-12-11)
 

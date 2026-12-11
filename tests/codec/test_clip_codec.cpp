@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -120,12 +121,13 @@ TEST_CASE("encoding is deterministic", "[codec]") { CHECK(encode_clip(walk(50)).
 TEST_CASE("hostile SEGM fields are rejected before allocation", "[codec]") {
   const auto good = encode_clip(walk(40)).value();
   const std::array<FourCC, 3> known{fourcc("SKEL"), fourcc("TRAK"), fourcc("SEGM")};
+  // Ranges: 32 bytes per animated bone (x y z w), 24 for the animated root translation, then segment offsets.
   const auto a = peek<std::uint16_t>(segm_of(parse_container(good, known).value()), 22);
   const auto code = [&](const std::function<void(std::vector<std::byte>&)>& edit) {
     return decode_clip(rewrap(good, fourcc("SEGM"), edit)).error().code;
   };
   CHECK(code([](auto& p) { poke<std::uint32_t>(p, 2, 1u << 31); }) == Errc::out_of_range);
-  CHECK(code([&](auto& p) { poke<std::uint32_t>(p, kRangesAt + 24u * a, 0xFFFFFF00u); }) == Errc::out_of_range);
+  CHECK(code([&](auto& p) { poke<std::uint32_t>(p, kRangesAt + 32u * a - 8u, 0xFFFFFF00u); }) == Errc::out_of_range);
   CHECK(code([](auto& p) { poke<std::uint32_t>(p, kSegmCountAt, 7); }) == Errc::invalid_argument);
   CHECK(code([](auto& p) { p.resize(p.size() - 9); }) == Errc::out_of_range);
 }
@@ -209,4 +211,72 @@ TEST_CASE("v1 golden decodes and re-encodes byte-for-byte", "[codec]") {
   const auto back = decode_clip(*golden);
   REQUIRE(back.has_value());
   CHECK(worst_error(golden_clip(), *back) <= 1e-4f);
+}
+
+// A 10-bone chain, 0.12 m per bone, every bone gently swinging.
+Clip chain(std::size_t frames, std::size_t bones = 10) {
+  Clip c;
+  for (std::size_t b = 0; b < bones; ++b) {
+    c.bone_names.push_back("b" + std::to_string(b));
+    c.parents.push_back(static_cast<std::int16_t>(b) - 1);
+    c.offsets.push_back(b == 0 ? Vec3{0, 1, 0} : Vec3{0, 0.12f, 0});
+  }
+  c.rate_hz = 30;
+  for (std::size_t f = 0; f < frames; ++f) {
+    const float t = static_cast<float>(f) / 30;
+    c.root.push_back({0, 1, 0.1f * t});
+    for (std::size_t b = 0; b < bones; ++b)
+      c.rotations.push_back(b == 0 ? Quat{} : axis_angle({1, 0, 0}, 0.2f * std::sin(t + static_cast<float>(b))));
+    c.confidence.insert(c.confidence.end(), bones, 1.0f);
+    c.contacts.push_back(0);
+  }
+  return c;
+}
+
+TEST_CASE("a turned-around root with a wobbling axis stays within 0.01 cm", "[codec]") {
+  for (const float w : {3e-4f, 1e-4f, 0.0f}) {
+    Clip c = chain(64);
+    for (std::size_t f = 0; f < 64; ++f) {
+      const float t = static_cast<float>(f) / 30;
+      const Vec3 axis = normalize(Vec3{0.1f * std::sin(3 * t), 1, 0.1f * std::cos(2 * t)}) * std::sqrt(1 - w * w);
+      c.rotations[f * 10] = Quat{w, axis.x, axis.y, axis.z};
+    }
+    INFO("w = " << w);
+    check_round_trip(c);
+  }
+}
+
+TEST_CASE("a root turning a full circle with some pitch stays within 0.01 cm", "[codec]") {
+  Clip c = chain(96);
+  for (std::size_t f = 0; f < 96; ++f) {
+    const float t = static_cast<float>(f) / 30;
+    c.rotations[f * 10] = axis_angle({0, 1, 0}, 6.2831853f * static_cast<float>(f) / 95) * axis_angle({1, 0, 0}, 0.15f * std::sin(4 * t));
+  }
+  check_round_trip(c);
+}
+
+TEST_CASE("a long chain of slightly bent held bones stays within 0.01 cm", "[codec]") {
+  Clip c = chain(32, 30);
+  const auto reach = bone_reach(c.parents, c.offsets, 0.03f);
+  for (std::size_t f = 0; f < 32; ++f)
+    for (std::size_t b = 0; b < 30; ++b) c.rotations[f * 30 + b] = axis_angle({1, 0, 0}, 0.9f * 0.1f * 1e-4f / reach[b]);
+  check_round_trip(c);
+}
+
+TEST_CASE("quaternions just inside the unit tolerance encode", "[codec]") {
+  Clip c = chain(32, 8);
+  for (Quat& q : c.rotations) q = Quat{q.w * 1.0008f, q.x * 1.0008f, q.y * 1.0008f, q.z * 1.0008f};
+  const auto bytes = encode_clip(c);
+  REQUIRE(bytes.has_value());
+  Clip unit = c;
+  for (Quat& q : unit.rotations) q = normalize(q);
+  CHECK(worst_error(unit, decode_clip(*bytes).value()) <= 1e-4f);
+}
+
+TEST_CASE("a clip no rate can encode fails at once", "[codec]") {
+  Clip c = walk(1024, 60);
+  for (std::size_t f = 0; f < 1024; ++f) c.root[f].x = 1e30f * std::sin(0.37f * static_cast<float>(f));
+  const auto start = std::chrono::steady_clock::now();
+  CHECK_FALSE(encode_clip(c).has_value());
+  CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
 }
