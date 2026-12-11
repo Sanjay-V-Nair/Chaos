@@ -67,8 +67,8 @@ class AppController {
 };
 
 // Frame index for time t: last frame with time ≤ t (no interpolation). 0 for an empty clip.
-std::size_t frame_at(const ClipV0& clip, double t);
+std::size_t frame_at(const Clip& clip, double t);
 // Time of the last frame; start_s for an empty clip.
-double clip_end_s(const ClipV0& clip);
+double clip_end_s(const Clip& clip);
 
 }  // namespace chaos

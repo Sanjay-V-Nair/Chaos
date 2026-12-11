@@ -32,7 +32,7 @@ struct VideoStill {
 // Everything the panels show. Written only on the main thread, except `progress` (worker) and `busy`.
 struct AppModel {
   std::unique_ptr<Project> project;
-  std::optional<ClipV0> clip;  // what the viewport shows
+  std::optional<Clip> clip;  // what the viewport shows
   Playback playback;
   std::string status;  // last message for the status bar
   std::atomic<bool> busy{false};

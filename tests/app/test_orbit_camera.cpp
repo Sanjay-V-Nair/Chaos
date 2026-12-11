@@ -74,7 +74,7 @@ TEST_CASE("confidence picks the line colour") {
 namespace {
 // One-frame canonical clip in the bind pose.
 void bind_model(AppModel& m, std::uint8_t contacts) {
-  ClipV0 c;
+  Clip c;
   const Skeleton skel = anthropometric_skeleton(1.75f);
   c.bone_names.assign(kBoneNames.begin(), kBoneNames.end());
   c.parents.assign(kBoneParents.begin(), kBoneParents.end());

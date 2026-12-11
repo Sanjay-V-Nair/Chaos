@@ -9,13 +9,13 @@
 
 namespace chaos {
 
-std::size_t frame_at(const ClipV0& clip, double t) {
+std::size_t frame_at(const Clip& clip, double t) {
   if (clip.frames() == 0) return 0;
   const double f = std::floor((t - clip.start_s) * clip.rate_hz + 1e-6);
   return static_cast<std::size_t>(std::clamp(f, 0.0, static_cast<double>(clip.frames() - 1)));
 }
 
-double clip_end_s(const ClipV0& clip) {
+double clip_end_s(const Clip& clip) {
   return clip.frames() == 0 ? clip.start_s : clip.start_s + static_cast<double>(clip.frames() - 1) / clip.rate_hz;
 }
 

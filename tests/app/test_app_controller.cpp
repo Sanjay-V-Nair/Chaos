@@ -34,7 +34,7 @@ void tick_until_idle(AppModel& model, AppController& c) {
 }  // namespace
 
 TEST_CASE("frame_at picks the last frame at or before t") {
-  ClipV0 clip;
+  Clip clip;
   clip.rate_hz = 10;
   clip.start_s = 0.5;
   clip.root.resize(3);
@@ -55,7 +55,7 @@ TEST_CASE("controller bakes, exports and re-opens identically") {
   tick_until_idle(model, c);
   INFO(model.status);
   REQUIRE(model.clip);
-  const ClipV0 baked = *model.clip;
+  const Clip baked = *model.clip;
   c.export_clip("a");
   c.open_chaos(model.project->export_path("a"));
   REQUIRE(model.clip);
@@ -85,7 +85,7 @@ TEST_CASE("export rejects names that leave the exports folder") {
   AppModel model;
   AppController c(model, kModels);
   c.new_project(dir, CHAOS_DEMO_IMAGE);
-  model.clip = ClipV0{};
+  model.clip = Clip{};
   c.export_clip("../escape");
   CHECK(model.status.starts_with("error: invalid_argument"));
   CHECK_FALSE(fs::exists(dir / "escape.chaos"));

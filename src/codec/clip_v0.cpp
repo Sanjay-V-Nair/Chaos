@@ -15,39 +15,9 @@ constexpr FourCC kCntc = fourcc("CNTC");
 constexpr FourCC kMeta = fourcc("META");
 constexpr std::uint16_t kSkelLayout = 1;  // 0 was Phase 1's joint-position layout
 constexpr std::uint16_t kSegmCodec = 0;   // raw floats
-constexpr float kUnitTolerance = 1e-3f;
 
 std::unexpected<Error> fail(Errc code, std::string message) {
   return std::unexpected(make_error(code, ".chaos v0: " + std::move(message)));
-}
-
-// Every parent is -1 or an earlier bone: a forest with parents before children, checked in O(n).
-bool valid_forest(std::span<const std::int16_t> parents) {
-  for (size_t b = 0; b < parents.size(); ++b)
-    if (parents[b] < -1 || parents[b] >= static_cast<std::int64_t>(b)) return false;
-  return true;
-}
-
-bool finite(Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
-
-bool unit(Quat q) {
-  return std::isfinite(q.w) && std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) &&
-         std::fabs(1 - std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z)) <= kUnitTolerance;
-}
-
-// Shared by encoder and decoder: everything except sizes.
-Result<void> validate_values(const ClipV0& c) {
-  if (!(c.rate_hz > 0) || !std::isfinite(c.rate_hz) || !std::isfinite(c.start_s))
-    return fail(Errc::invalid_argument, "rate must be positive and start finite");
-  for (Vec3 v : c.offsets)
-    if (!finite(v)) return fail(Errc::invalid_argument, "non-finite bone offset");
-  for (Vec3 v : c.root)
-    if (!finite(v)) return fail(Errc::invalid_argument, "non-finite root position");
-  for (Quat q : c.rotations)
-    if (!unit(q)) return fail(Errc::invalid_argument, "rotation is not a unit quaternion");
-  for (float v : c.confidence)
-    if (!std::isfinite(v)) return fail(Errc::invalid_argument, "non-finite confidence");
-  return {};
 }
 
 void put(ByteWriter& w, Vec3 v) {
@@ -63,17 +33,16 @@ Vec3 get_vec3(ByteReader& r) {
 
 }  // namespace
 
-Result<std::vector<std::byte>> encode_clip_v0(const ClipV0& c) {
+Result<std::vector<std::byte>> encode_clip_v0(const Clip& c) {
   const size_t bones = c.bone_names.size(), frames = c.frames();
   if (bones == 0 || bones > 0xFFFF || c.parents.size() != bones || c.offsets.size() != bones)
     return fail(Errc::invalid_argument, "bone names, parents and offsets must match, 1–65535 bones");
   if (frames > 0xFFFFFFFFu || c.rotations.size() != frames * bones || c.confidence.size() != frames * bones ||
       c.contacts.size() != frames)
     return fail(Errc::invalid_argument, "rotations/confidence/contacts do not match frames × bones");
-  if (!valid_forest(c.parents)) return fail(Errc::invalid_argument, "parents do not form a tree");
   for (const auto& name : c.bone_names)
     if (name.size() > 0xFFFF) return fail(Errc::invalid_argument, "bone name longer than 65535 bytes");
-  if (auto ok = validate_values(c); !ok) return std::unexpected(ok.error());
+  if (auto ok = validate_clip(c); !ok) return std::unexpected(ok.error());
 
   ByteWriter skel;
   skel.put(kSkelLayout);
@@ -111,7 +80,7 @@ Result<std::vector<std::byte>> encode_clip_v0(const ClipV0& c) {
   return write_container(chunks);
 }
 
-Result<ClipV0> decode_clip_v0(std::span<const std::byte> file) {
+Result<Clip> decode_clip_v0(std::span<const std::byte> file) {
   std::array<FourCC, 4> known{kSkel, kSegm, kCntc, kMeta};
   auto container = parse_container(file, known);
   if (!container) return std::unexpected(container.error());
@@ -119,7 +88,7 @@ Result<ClipV0> decode_clip_v0(std::span<const std::byte> file) {
   const Chunk* segm = container->find(kSegm);
   if (!skel || !segm) return fail(Errc::missing_chunk, "SKEL and SEGM are required");
 
-  ClipV0 c;
+  Clip c;
   ByteReader s(skel->payload);
   if (s.get<std::uint16_t>() != kSkelLayout) return fail(Errc::unsupported_version, "unknown SKEL layout");
   const std::uint16_t bones = s.get<std::uint16_t>();
@@ -130,7 +99,7 @@ Result<ClipV0> decode_clip_v0(std::span<const std::byte> file) {
     c.offsets.push_back(get_vec3(s));
   }
   if (!s.ok()) return fail(Errc::out_of_range, "SKEL payload too short");
-  if (bones == 0 || !valid_forest(c.parents)) return fail(Errc::invalid_argument, "SKEL parents do not form a tree");
+  if (bones == 0) return fail(Errc::invalid_argument, "SKEL parents do not form a tree");
 
   ByteReader g(segm->payload);
   if (g.get<std::uint16_t>() != kSegmCodec) return fail(Errc::unsupported_version, "SEGM codec version is not 0");
@@ -157,8 +126,6 @@ Result<ClipV0> decode_clip_v0(std::span<const std::byte> file) {
     }
   }
   if (!g.ok()) return fail(Errc::out_of_range, "SEGM payload too short");
-  if (auto ok = validate_values(c); !ok) return std::unexpected(ok.error());
-
   c.contacts.assign(frames, 0);
   if (const Chunk* cntc = container->find(kCntc)) {
     ByteReader k(cntc->payload);
@@ -168,6 +135,7 @@ Result<ClipV0> decode_clip_v0(std::span<const std::byte> file) {
   }
   if (const Chunk* meta = container->find(kMeta))
     c.meta.assign(reinterpret_cast<const char*>(meta->payload.data()), meta->payload.size());
+  if (auto ok = validate_clip(c); !ok) return std::unexpected(ok.error());
   return c;
 }
 

@@ -30,8 +30,8 @@ Result<DetectionCache> analyze_video(const std::filesystem::path& video, const s
 
 // Track (session subject, else auto_subject) → solve_clip (session height, contact overrides).
 Result<SolvedClip> solve_session(const DetectionCache& cache, const SessionModel& session);
-// solve_session → ClipV0 with the canonical skeleton.
-Result<ClipV0> bake_clip(const DetectionCache& cache, const SessionModel& session);
+// solve_session → Clip with the canonical skeleton.
+Result<Clip> bake_clip(const DetectionCache& cache, const SessionModel& session);
 
 inline constexpr float kMin3dBoxScore = 0.5f;  // fast analysis: weaker boxes keep 2D only
 

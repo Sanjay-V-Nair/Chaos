@@ -12,7 +12,7 @@ namespace chaos {
 
 std::vector<LineVertex> viewport_lines(const AppModel& model) {
   if (!model.clip || model.clip->frames() == 0) return skeleton_lines({}, {}, {});
-  const ClipV0& clip = *model.clip;
+  const Clip& clip = *model.clip;
   const std::size_t bones = clip.bone_names.size();
   const std::size_t f = frame_at(clip, model.playback.time_s);
   // Forward kinematics; parents come before children.

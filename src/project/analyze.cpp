@@ -110,12 +110,12 @@ Result<SolvedClip> solve_session(const DetectionCache& cache, const SessionModel
   return solve_clip(cache.times, *track, cache.cuts, settings);
 }
 
-Result<ClipV0> bake_clip(const DetectionCache& cache, const SessionModel& session) {
+Result<Clip> bake_clip(const DetectionCache& cache, const SessionModel& session) {
   auto solved = solve_session(cache, session);
   if (!solved) return std::unexpected(solved.error());
   const BodyAnim& anim = solved->anim;
 
-  ClipV0 clip;
+  Clip clip;
   clip.bone_names.assign(kBoneNames.begin(), kBoneNames.end());
   clip.parents.assign(kBoneParents.begin(), kBoneParents.end());
   clip.offsets.assign(anim.skel.offsets.begin(), anim.skel.offsets.end());

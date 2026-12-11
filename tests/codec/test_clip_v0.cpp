@@ -9,8 +9,8 @@
 #include <limits>
 
 namespace {
-chaos::ClipV0 sample() {
-  chaos::ClipV0 c;
+chaos::Clip sample() {
+  chaos::Clip c;
   c.bone_names = {"Hips", "Spine", "Head"};
   c.parents = {-1, 0, 1};
   c.offsets = {{0, 0.9f, 0}, {0, 0.1f, 0}, {0, 0.3f, 0}};
