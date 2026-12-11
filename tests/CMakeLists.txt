@@ -29,6 +29,7 @@ if(CHAOS_MEDIA)
     solve/test_skeleton.cpp
     rig/test_hungarian.cpp
     rig/test_bone_map.cpp
+    rig/test_retarget.cpp
     solve/test_filter.cpp
     solve/synthetic_motion.cpp
     solve/test_learned_lift.cpp

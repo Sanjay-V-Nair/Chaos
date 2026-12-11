@@ -6,7 +6,7 @@ target_compile_options(chaos_rig_import PRIVATE -Wall -Wextra -Wpedantic)
 
 # Mapping and retargeting use the canonical skeleton from solve (media builds only).
 if(CHAOS_MEDIA)
-  add_library(chaos_rig STATIC hungarian.cpp bone_map.cpp)
+  add_library(chaos_rig STATIC hungarian.cpp bone_map.cpp retarget.cpp)
   target_link_libraries(chaos_rig PUBLIC chaos_rig_import chaos_solve)
   target_compile_options(chaos_rig PRIVATE -Wall -Wextra -Wpedantic)
 endif()
