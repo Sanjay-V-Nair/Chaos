@@ -14,7 +14,7 @@ foreach(_s lines.vert lines.frag mesh.vert mesh.frag)
 endforeach()
 
 add_library(chaos_app_lib STATIC vk_context.cpp imgui_layer.cpp orbit_camera.cpp skeleton_renderer.cpp image_file.cpp mesh_renderer.cpp
-  ui/app_controller.cpp ui/panels.cpp ${_shader_incs})
+  ui/app_controller.cpp ui/panels.cpp ui/layout.cpp ${_shader_incs})
 target_include_directories(chaos_app_lib PRIVATE ${_shader_dir})
 target_link_libraries(chaos_app_lib PUBLIC chaos_core chaos_project_analyze chaos_rig imgui glfw vk-bootstrap::vk-bootstrap Vulkan::Vulkan
   "-framework ImageIO" "-framework CoreGraphics" "-framework CoreFoundation")

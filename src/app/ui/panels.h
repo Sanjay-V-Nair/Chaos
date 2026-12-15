@@ -32,6 +32,10 @@ class Panels {
   void contacts_panel(const AppModel& model, AppController& controller);
   void video_panel(const AppModel& model, AppController& controller);
   void rig_panel(const AppModel& model, AppController& controller);
+  void materials_panel(const AppModel& model, AppController& controller);
+  void material_picker(const AppModel& model, AppController& controller, std::size_t m);
+  void main_menu();
+  void dockspace();
   void status_bar(const AppModel& model);
   void camera_input();
 
@@ -51,6 +55,11 @@ class Panels {
   std::array<char, 1024> rig_path_{};
   float height_m_ = 1.75f;
   float hold_deg_ = kHoldDeg;
+  bool reset_layout_ = false;                  // Window → Reset layout was chosen
+  std::size_t color_material_ = 0;             // material whose colour is being dragged
+  std::array<float, 3> color_edit_{};          // its colour while dragging
+  bool color_active_ = false;
+  std::array<char, 1024> texture_path_{};      // typed texture path in the material picker
 };
 
 // Lines for the current playback frame of model.clip, plus the ground grid.

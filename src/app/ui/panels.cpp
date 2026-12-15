@@ -1,8 +1,11 @@
 #include "app/ui/panels.h"
 
+#include "app/ui/layout.h"
+#include "rig/texture_find.h"
 #include "solve/skeleton.h"
 
 #include <imgui.h>
+#include <imgui_internal.h>  // DockBuilder
 
 #include <algorithm>
 #include <cstdio>
@@ -64,7 +67,9 @@ std::vector<LineVertex> viewport_lines(const AppModel& model) {
 }
 
 void Panels::draw(const AppModel& model, AppController& controller) {
-  ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
+  main_menu();
+  status_bar(model);
+  dockspace();
   project_panel(model, controller);
   subject_panel(model, controller);
   playback_panel(model, controller);
@@ -72,8 +77,27 @@ void Panels::draw(const AppModel& model, AppController& controller) {
   contacts_panel(model, controller);
   video_panel(model, controller);
   rig_panel(model, controller);
-  status_bar(model);
+  materials_panel(model, controller);
   camera_input();
+}
+
+void Panels::main_menu() {
+  if (!ImGui::BeginMainMenuBar()) return;
+  if (ImGui::BeginMenu("Window")) {
+    if (ImGui::MenuItem("Reset layout")) reset_layout_ = true;
+    ImGui::EndMenu();
+  }
+  ImGui::EndMainMenuBar();
+}
+
+// The default layout is built on first run (no saved split in imgui.ini) and on Window → Reset layout.
+void Panels::dockspace() {
+  const ImGuiViewport* vp = ImGui::GetMainViewport();
+  const ImGuiID id = ImGui::GetID("ChaosDockspace");
+  const ImGuiDockNode* node = ImGui::DockBuilderGetNode(id);
+  if (reset_layout_ || !node || !node->IsSplitNode()) build_default_layout(id, vp->WorkSize);
+  reset_layout_ = false;
+  ImGui::DockSpaceOverViewport(id, vp, ImGuiDockNodeFlags_PassthruCentralNode);
 }
 
 void Panels::project_panel(const AppModel& model, AppController& controller) {
@@ -285,6 +309,12 @@ void Panels::rig_panel(const AppModel& model, AppController& controller) {
   bool show = model.show_rig;
   if (ImGui::Checkbox("Show rig", &show)) controller.set_show_rig(show);
   ImGui::SameLine();
+  bool mesh = model.show_mesh;
+  ImGui::BeginDisabled(!model.rig_mesh);
+  if (ImGui::Checkbox("Mesh", &mesh)) controller.set_show_mesh(mesh);
+  ImGui::SetItemTooltip("Untick to see the bones inside the mesh");
+  ImGui::EndDisabled();
+  ImGui::SameLine();
   ImGui::Text("%zu bones", rig.names.size());
   if (map.ambiguous) {
     ImGui::TextColored({1.0f, 0.8f, 0.2f, 1.0f}, "Check the mapping: some bones were matched by shape, not name.");
@@ -316,6 +346,84 @@ void Panels::rig_panel(const AppModel& model, AppController& controller) {
   ImGui::End();
 }
 
+void Panels::materials_panel(const AppModel& model, AppController& controller) {
+  ImGui::Begin("Materials");
+  if (!model.rig_mesh) {
+    ImGui::TextDisabled(model.rig ? "This rig has no meshes." : "No rig loaded.");
+    ImGui::End();
+    return;
+  }
+  if (model.materials.empty()) ImGui::TextDisabled("This rig has no meshes.");
+  if (ImGui::BeginTable("materials", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+    ImGui::TableSetupColumn("Colour", ImGuiTableColumnFlags_WidthFixed);
+    ImGui::TableSetupColumn("Material");
+    ImGui::TableSetupColumn("Texture");
+    ImGui::TableHeadersRow();
+    for (std::size_t m = 0; m < model.materials.size(); ++m) {
+      const MaterialView& v = model.materials[m];
+      ImGui::PushID(static_cast<int>(m));
+      ImGui::TableNextRow();
+      ImGui::TableSetColumnIndex(0);
+      // Drag edits a local copy; one command is sent when the drag ends.
+      std::array<float, 3> c = color_active_ && color_material_ == m ? color_edit_ : std::array{v.color.x, v.color.y, v.color.z};
+      if (ImGui::ColorEdit3("##colour", c.data(), ImGuiColorEditFlags_NoInputs)) {
+        color_material_ = m;
+        color_edit_ = c;
+        color_active_ = true;
+      }
+      if (ImGui::IsItemDeactivatedAfterEdit() && color_active_ && color_material_ == m) {
+        color_active_ = false;
+        controller.set_material_color(v.name, {color_edit_[0], color_edit_[1], color_edit_[2]});
+      }
+      ImGui::TableSetColumnIndex(1);
+      ImGui::TextUnformatted(v.name.c_str());
+      if (v.overridden) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(changed)");
+      }
+      ImGui::TableSetColumnIndex(2);
+      material_picker(model, controller, m);
+      const std::string& named = model.rig_mesh->materials[m].texture;
+      if (!v.texture_path.empty() && !v.found)
+        ImGui::TextColored({1.0f, 0.4f, 0.4f, 1.0f}, "missing");
+      else if (v.found && !v.readable)
+        ImGui::TextColored({1.0f, 0.8f, 0.2f, 1.0f}, "unreadable");
+      else if (v.texture_path.empty() && !named.empty() && !v.overridden)
+        ImGui::TextColored({1.0f, 0.4f, 0.4f, 1.0f}, "missing: %s", texture_file_name(named).c_str());
+      ImGui::PopID();
+    }
+    ImGui::EndTable();
+  }
+  ImGui::End();
+}
+
+// Combo of the image files found under the rig's folder, "(none)", and a typed path.
+void Panels::material_picker(const AppModel& model, AppController& controller, std::size_t m) {
+  const MaterialView& v = model.materials[m];
+  const std::string current = v.texture_path.empty() ? "(none)" : std::filesystem::path(v.texture_path).filename().string();
+  ImGui::SetNextItemWidth(-1);
+  if (!ImGui::BeginCombo("##texture", current.c_str(), ImGuiComboFlags_HeightLarge)) return;
+  if (ImGui::Selectable("(none)", v.texture_path.empty()) && !v.texture_path.empty()) controller.set_material_texture(v.name, "");
+  for (const auto& path : model.texture_candidates) {
+    const std::string p = path.string();
+    if (ImGui::Selectable(path.filename().string().c_str(), p == v.texture_path) && p != v.texture_path)
+      controller.set_material_texture(v.name, p);
+    ImGui::SetItemTooltip("%s", p.c_str());
+  }
+  ImGui::Separator();
+  ImGui::SetNextItemWidth(260);
+  ImGui::InputTextWithHint("##path", "other image file path", texture_path_.data(), texture_path_.size());
+  ImGui::SameLine();
+  ImGui::BeginDisabled(texture_path_[0] == 0);
+  if (ImGui::Button("Use")) {
+    controller.set_material_texture(v.name, texture_path_.data());
+    texture_path_[0] = 0;
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndDisabled();
+  ImGui::EndCombo();
+}
+
 void Panels::export_panel(const AppModel& model, AppController& controller) {
   ImGui::Begin("Export");
   ImGui::InputText("Name", export_name_.data(), export_name_.size());
@@ -329,14 +437,10 @@ void Panels::export_panel(const AppModel& model, AppController& controller) {
 }
 
 void Panels::status_bar(const AppModel& model) {
-  const ImGuiViewport* vp = ImGui::GetMainViewport();
-  const float h = ImGui::GetFrameHeight();
-  ImGui::SetNextWindowPos({vp->WorkPos.x, vp->WorkPos.y + vp->WorkSize.y - h});
-  ImGui::SetNextWindowSize({vp->WorkSize.x, h});
-  ImGui::Begin("##status", nullptr,
-               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking |
-                   ImGuiWindowFlags_NoSavedSettings);
-  ImGui::Text("%s  |  %s", gpu_label_.c_str(), model.status.c_str());
+  // A viewport side bar takes its height out of the work area, so docked windows end above it.
+  if (ImGui::BeginViewportSideBar("##status", ImGui::GetMainViewport(), ImGuiDir_Down, ImGui::GetFrameHeight(),
+                                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings))
+    ImGui::Text("%s  |  %s", gpu_label_.c_str(), model.status.c_str());
   ImGui::End();
 }
 

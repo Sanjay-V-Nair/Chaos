@@ -6,6 +6,8 @@
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_vulkan.h>
 
+#include <cstdlib>
+#include <filesystem>
 #include <string>
 
 namespace chaos {
@@ -25,6 +27,19 @@ void apply_theme() {
   c[ImGuiCol_Text] = ImVec4(0.875f, 0.894f, 0.871f, 1.0f);              // #dfe4de
 }
 
+// The window arrangement, kept per user between runs; nullptr (not saved) without a home folder.
+const char* layout_file() {
+  static const std::string path = [] {
+    const char* home = std::getenv("HOME");
+    if (!home || !*home) return std::string();
+    const std::filesystem::path dir = std::filesystem::path(home) / "Library/Application Support/Chaos Engine";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return ec ? std::string() : (dir / "layout.ini").string();
+  }();
+  return path.empty() ? nullptr : path.c_str();
+}
+
 }  // namespace
 
 Result<std::unique_ptr<ImGuiLayer>> ImGuiLayer::create(GLFWwindow* window, const VkContext& vk) {
@@ -32,7 +47,7 @@ Result<std::unique_ptr<ImGuiLayer>> ImGuiLayer::create(GLFWwindow* window, const
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
   ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-  ImGui::GetIO().IniFilename = nullptr;  // shortcut: layout not persisted, add a project-level layout file in phase 5
+  ImGui::GetIO().IniFilename = layout_file();
   apply_theme();
 
   if (!ImGui_ImplGlfw_InitForVulkan(window, true))
