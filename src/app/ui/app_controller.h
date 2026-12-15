@@ -75,7 +75,8 @@ class AppController {
   std::uint32_t still_next_ = 0;
   std::uint64_t still_id_ = 0;
   std::string mesh_path_;  // rig file rig_mesh was read from
-  std::map<std::string, std::optional<RgbaImage>> images_;  // decoded texture files, by path
+  std::map<std::string, std::shared_ptr<const RgbaImage>> images_;  // decoded texture files in use, by path; null = unreadable
+  std::vector<std::string> found_textures_;  // per rig_mesh material: the file its FBX texture name was found at, or ""
 };
 
 // Frame index for time t: last frame with time ≤ t (no interpolation). 0 for an empty clip.

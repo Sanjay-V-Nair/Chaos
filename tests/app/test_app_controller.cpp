@@ -253,7 +253,21 @@ TEST_CASE("controller shows rig materials and assigns a texture") {
   c.undo();
   REQUIRE(model.textures[0]);
   CHECK_FALSE(model.materials[0].overridden);
+  const RgbaImage* decoded = model.textures[0].get();
+  c.set_material_color("Cap", {1, 0, 0});
+  CHECK(model.textures[0].get() == decoded);  // a command shares the decoded image, never copies it
+
   c.set_material_texture("Cap", (rig_dir / "Textures" / "body.png").string());
   CHECK(model.materials[1].readable);
   REQUIRE(model.textures[1]);
+
+  // Re-exported over the same path: Load reads the new file.
+  {
+    const std::vector<test::FbxMesh> meshes{{0, "Jersey", "body.png"}};
+    const std::string text = test::fbx_text(test::mixamo_fbx_nodes(), 1, 1, meshes);
+    REQUIRE(write_file_atomic(rig, std::span(reinterpret_cast<const std::byte*>(text.data()), text.size())).has_value());
+  }
+  c.load_rig(rig);
+  REQUIRE(model.materials.size() == 1);
+  CHECK(model.materials[0].name == "Jersey");
 }

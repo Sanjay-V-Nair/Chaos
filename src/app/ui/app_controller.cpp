@@ -232,21 +232,29 @@ void AppController::load_rig_mesh() {
   model_.rig_mesh.reset();
   model_.texture_candidates.clear();
   images_.clear();
+  found_textures_.clear();
   ++model_.mesh_version;
   if (path.empty()) return;
   auto mesh = load_fbx_mesh(path, *model_.rig);
   if (!mesh) return report(mesh.error());  // the rig still works without its preview mesh
   model_.rig_mesh = std::move(*mesh);
-  model_.texture_candidates = texture_candidates(std::filesystem::path(path).parent_path());
+  const std::filesystem::path dir = std::filesystem::path(path).parent_path();
+  model_.texture_candidates = texture_candidates(dir);
+  // Searched once per load, not per command: the folder may be large.
+  for (const RigMaterial& m : model_.rig_mesh->materials) {
+    const auto f = find_texture(dir, texture_file_name(m.texture));
+    found_textures_.push_back(f ? f->string() : std::string());
+  }
 }
 
 void AppController::refresh_materials() {
   std::vector<MaterialView> views;
-  std::vector<std::optional<RgbaImage>> textures;
+  std::vector<std::shared_ptr<const RgbaImage>> textures;
+  std::map<std::string, std::shared_ptr<const RgbaImage>> used;
   if (model_.rig_mesh) {
     const SessionModel& s = model_.project->session();
-    const std::filesystem::path dir = std::filesystem::path(mesh_path_).parent_path();
-    for (const RigMaterial& m : model_.rig_mesh->materials) {
+    for (std::size_t i = 0; i < model_.rig_mesh->materials.size(); ++i) {
+      const RigMaterial& m = model_.rig_mesh->materials[i];
       MaterialView v{m.name, m.color, {}, false, false, false};
       std::optional<std::string> texture;
       for (const MaterialOverride& o : s.material_overrides) {
@@ -256,21 +264,23 @@ void AppController::refresh_materials() {
         if (o.color) v.color = *o.color;
       }
       if (texture) v.texture_path = *texture;
-      else if (const auto f = find_texture(dir, texture_file_name(m.texture))) v.texture_path = f->string();
+      else v.texture_path = found_textures_[i];
       std::error_code ec;
       v.found = !v.texture_path.empty() && std::filesystem::is_regular_file(v.texture_path, ec);
-      std::optional<RgbaImage> image;
+      std::shared_ptr<const RgbaImage> image;
       if (v.found) {
         auto [it, fresh] = images_.try_emplace(v.texture_path);
         if (fresh)
-          if (auto img = load_image(v.texture_path)) it->second = std::move(*img);
+          if (auto img = load_image(v.texture_path)) it->second = std::make_shared<const RgbaImage>(std::move(*img));
         image = it->second;
+        used.emplace(v.texture_path, image);
       }
-      v.readable = image.has_value();
+      v.readable = image != nullptr;
       views.push_back(std::move(v));
       textures.push_back(std::move(image));
     }
   }
+  images_ = std::move(used);  // drop images no material shows any more
   if (views == model_.materials) return;
   model_.materials = std::move(views);
   model_.textures = std::move(textures);
@@ -291,6 +301,7 @@ void AppController::load_rig(const std::filesystem::path& fbx) {
   if (!model_.project || refuse_if_busy()) return;
   std::error_code ec;
   const std::string path = fbx.empty() ? std::string() : std::filesystem::absolute(fbx, ec).string();  // empty clears
+  mesh_path_.clear();  // an explicit Load re-reads the mesh: the file may have been re-exported over the same path
   after_command(model_.project->commands().execute(make_set_rig(model_.project->session(), path)));
   model_.show_rig = model_.rig_clip.has_value();
 }

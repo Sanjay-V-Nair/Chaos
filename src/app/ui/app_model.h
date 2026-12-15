@@ -60,7 +60,7 @@ struct AppModel {
   bool show_mesh = true;            // draw the rig mesh while show_rig
   std::optional<RigMesh> rig_mesh;  // the rig's meshes, view-only
   std::vector<MaterialView> materials;              // by RigMesh material index
-  std::vector<std::optional<RgbaImage>> textures;   // decoded texture per material, nullopt = none or unreadable
+  std::vector<std::shared_ptr<const RgbaImage>> textures;  // decoded texture per material, null = none or unreadable
   std::vector<std::filesystem::path> texture_candidates;  // image files under the rig's folder
   std::uint64_t mesh_version = 0;   // changes whenever rig_mesh, materials or textures change
 };

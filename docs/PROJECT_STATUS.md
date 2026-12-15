@@ -38,7 +38,7 @@ Pipeline: decode (FFmpeg) → person boxes (YOLOX, HumanArt) → 2D joints (RTMP
 | 2b follow-ups | Done (2026-12-11) | See "Since phase 2b" below |
 | 3 Codec | Done (2026-12-11, branch `phase3-codec`) | Codec v1, ACL comparison, reader fuzzing. Gate met: 0.01 cm on 5 CMU and 4 own clips, 1.00–1.03× ACL size on CMU |
 | 4a Rig | Built (2026-12-11, branch `phase4a-rig`); in-app check pending | FBX import (ufbx), bone mapping with fixes as commands, retarget, `RIGS` chunk, `--rig`, Rig panel. Gate rig `Main_Rig.fbx` (AdvancedSkeleton, 77 bones): 22/22 mapped, flagged for review (upper arms matched by shape); needed the parent/child swap fix |
-| 4b Rig view | In progress (branch `phase4b-rig-view`) | Skinned textured mesh in the viewport, Materials window, default layout |
+| 4b Rig view | Built (2026-12-15, branch `phase4b-rig-view`); in-app check pending | Skinned textured mesh in the viewport (CPU skinning, ImageIO textures found by file name under the FBX folder), Materials window with `set_material_texture` / `set_material_color`, Mesh toggle, Unreal-style default layout with Window → Reset layout, layout saved per user. `Main_Rig.fbx`: 11 meshes, 74,841 triangle corners, 10 materials, 4 of 6 textures found (wristband and normal map missing) |
 | 4c Similarity | Not started | Similarity solver (Ceres), score timeline, auto-tune |
 | 5 Editor and key poses | Not started | Timeline, KLT-assisted correction, key poses, springs, props, events |
 | 6 Director and hardening | Not started | Director agent, bundling, LGPL compliance, perf, licence review |

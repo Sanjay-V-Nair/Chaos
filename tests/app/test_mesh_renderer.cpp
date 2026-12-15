@@ -31,8 +31,8 @@ TEST_CASE("mesh renderer uploads a textured mesh on a headless device", "[mesh_r
   REQUIRE(r.has_value());
 
   const RigMesh mesh = triangle(2);
-  std::vector<std::optional<RgbaImage>> textures(2);
-  textures[0] = RgbaImage{2, 1, {255, 0, 0, 255, 0, 255, 0, 255}};  // material 1 has none: white
+  std::vector<std::shared_ptr<const RgbaImage>> textures(2);
+  textures[0] = std::make_shared<const RgbaImage>(RgbaImage{2, 1, {255, 0, 0, 255, 0, 255, 0, 255}});  // material 1 has none: white
   const std::vector<Vec3> colors{{1, 1, 1}, {0.5f, 0.5f, 0.5f}};
   auto up = (*r)->upload(mesh, textures, colors);
   INFO((up ? std::string() : up.error().message));

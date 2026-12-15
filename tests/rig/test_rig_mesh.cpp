@@ -95,3 +95,24 @@ TEST_CASE("unweighted vertex stays at bind", "[rig_mesh]") {
   const auto skinned = skin_mesh(mesh, rig, pose);
   CHECK(near(skinned.positions[1], mesh.positions[1]));
 }
+
+TEST_CASE("blended vertices sit where every weighted bone puts them when the file is saved off its bind pose", "[rig_mesh]") {
+  std::vector<FbxMesh> m{{1}};
+  m[0].bind_offset = {0, 0, 5};  // Spine stood 5 cm further +Z when the skin was bound; Hips did not move
+  m[0].blend_bone = 0;
+  const auto [rig, mesh] = load(m);
+  CHECK(mesh.weights[1][0] == 0.5f);
+  // Spine's half moves the vertex −5 cm in Z, Hips' half leaves it: −2.5 cm.
+  CHECK(near(mesh.positions[1], {0.1f, 0, -0.025f}));
+}
+
+TEST_CASE("unskinned mesh under a rig bone follows that bone", "[rig_mesh]") {
+  std::vector<FbxMesh> m{{-1}};
+  m[0].parent = 1;
+  const auto [rig, mesh] = load(m);
+  CHECK(mesh.joints[0][0] == 1);
+  auto pose = rig_world_bind(rig);
+  pose[1].t = pose[1].t + Vec3{0.5f, 0, 0};
+  const auto skinned = skin_mesh(mesh, rig, pose);
+  CHECK(near(skinned.positions[1], mesh.positions[1] + Vec3{0.5f, 0, 0}));
+}

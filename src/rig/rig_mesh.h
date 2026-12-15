@@ -41,7 +41,7 @@ struct RigMesh {
 };
 
 // Every mesh in the file. A skin cluster's bone maps to the rig by name, walking up to the nearest rig bone;
-// weights on bones with no match are dropped. More than 2,000,000 corners is invalid_argument.
+// weights on bones with no match are dropped. An unskinned mesh under a rig bone follows that bone. More than 2,000,000 corners is invalid_argument.
 Result<RigMesh> import_fbx_mesh(std::span<const std::byte> bytes, const Rig& rig);
 Result<RigMesh> load_fbx_mesh(const std::filesystem::path& path, const Rig& rig);
 

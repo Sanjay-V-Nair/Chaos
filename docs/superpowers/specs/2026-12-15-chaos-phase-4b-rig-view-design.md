@@ -82,14 +82,16 @@ in the same search, for the Materials window's picker.
 
 AppModel gains `rig_mesh`, `materials` (per material: name, colour, resolved texture path, found flag, override
 flags), `textures` (decoded images, by material), `texture_candidates`, `mesh_version` (bumped when the mesh,
-textures or colours change) and `show_bones`. The mesh is re-read only when the rig path changes; materials are
+textures or colours change) and `show_mesh`. The mesh is re-read only when the rig path changes; materials are
 resolved on every rig rebake; images are decoded only when their resolved path changes. New controller calls:
-`set_material_texture`, `set_material_color`, `set_show_bones`.
+`set_material_texture`, `set_material_color`, `set_show_mesh`.
 
 ### Rendering (`app`)
 
 VkContext gains a depth image (D32_SFLOAT), recreated with the swapchain, cleared to 1 each frame. The line pipeline
-and the ImGui pipeline declare the depth format; lines draw with depth testing off, so bones show through the mesh.
+and the ImGui pipeline declare the depth format. Lines are depth-tested without writing depth, so the mesh hides the
+floor grid; untick "Mesh" to see the bones inside (changed during build: lines over the mesh put the grid over the
+character).
 `MeshRenderer` owns a static index and UV buffer, per-frame position and normal buffers, one texture and descriptor
 set per material (a 1×1 white texture when none) and a lit pipeline (base colour × texture × (0.35 + 0.65 ·
 Lambert), light fixed over the camera's shoulder). The main loop draws the mesh when `show_rig` is on, then lines.
@@ -98,8 +100,9 @@ Lambert), light fixed over the camera's shoulder). The main loop draws the mesh 
 
 - Materials window (new): rows of colour swatch (edits on release), name, texture file, found/missing, and a picker
   listing the found image files, "(none)" and a path field with Assign.
-- Rig window gains a "Bones" checkbox.
-- Main menu bar: Window → Reset layout.
+- Rig window gains a "Mesh" checkbox.
+- Main menu bar: Window → Reset layout. The arrangement is saved per user in
+  `~/Library/Application Support/Chaos Engine/layout.ini`; the status bar is a viewport side bar below the docks.
 - Default layout, built when the dockspace has no saved split or on reset:
   left 18% Project, Subject, Export; right 25% split into Rig (top 45%, the Outliner position) and Materials,
   Contacts (bottom, the Details position); bottom 28% of the centre Video, Playback; the centre stays empty.

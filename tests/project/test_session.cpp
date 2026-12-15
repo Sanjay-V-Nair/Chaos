@@ -200,3 +200,12 @@ TEST_CASE("material texture and colour overrides round-trip through the command 
   for (const char* p : {"Skin\t1 1", "Skin\t1 1 2", "Skin\t-0.1 0 0", "Skin 1 1 1"})
     CHECK(reg.make("set_material_color", p).error().code == chaos::Errc::invalid_argument);
 }
+
+TEST_CASE("material names that cannot be logged are refused", "[session]") {
+  chaos::SessionModel m;
+  chaos::CommandStack stack;
+  CHECK_FALSE(stack.execute(chaos::make_set_material_texture(m, "", "/r/a.png")).has_value());
+  CHECK_FALSE(stack.execute(chaos::make_set_material_color(m, "a\tb", {1, 1, 1})).has_value());
+  CHECK(stack.log().empty());
+  CHECK(m.material_overrides.empty());
+}

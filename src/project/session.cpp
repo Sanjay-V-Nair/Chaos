@@ -140,6 +140,9 @@ class SetMaterial : public Command {
     return out;
   }
   Result<void> apply() override {
+    // The log line is name, tab, value: an empty name or a tab in it would not read back.
+    if (material_.empty() || material_.find('\t') != std::string::npos)
+      return std::unexpected(make_error(Errc::invalid_argument, "material name is empty or has a tab: cannot be logged"));
     old_ = m_.material_overrides;
     auto it = std::find_if(m_.material_overrides.begin(), m_.material_overrides.end(),
                            [&](const MaterialOverride& o) { return o.material == material_; });

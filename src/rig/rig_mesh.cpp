@@ -64,20 +64,34 @@ void vertex_weights(const ufbx_skin_deformer& skin, std::uint32_t vertex, std::s
   }
 }
 
-// Bind world position and normal of one corner: through the skin clusters when skinned (consistent with the
-// rig's bind, which is the bones' world transforms), else through the mesh node.
+// World position and normal of one corner in the pose the file is saved in, which is the rig's bind (the bones'
+// world transforms): skinned to every weighted cluster's current bone, else through the mesh node.
 void corner_bind(const ufbx_mesh& mesh, const ufbx_node& node, std::size_t corner, Vec3& p, Vec3& n) {
   const ufbx_vec3 lp = ufbx_get_vertex_vec3(&mesh.vertex_position, corner);
   const ufbx_vec3 ln = mesh.vertex_normal.exists ? ufbx_get_vertex_vec3(&mesh.vertex_normal, corner) : ufbx_vec3{0, 0, 0};
-  const ufbx_matrix* m = &node.geometry_to_world;
+  const auto place = [&](const ufbx_matrix& m, float w) {
+    const ufbx_matrix nm = ufbx_matrix_for_normals(&m);
+    p = p + vec(ufbx_transform_position(&m, lp)) * w;
+    n = n + vec(ufbx_transform_direction(&nm, ln)) * w;
+  };
+  p = n = Vec3{};
+  float total = 0;
   if (mesh.skin_deformers.count > 0) {
     const ufbx_skin_deformer& skin = *mesh.skin_deformers.data[0];
     const ufbx_skin_vertex& sv = skin.vertices.data[mesh.vertex_indices.data[corner]];
-    if (sv.num_weights > 0) m = &skin.clusters.data[skin.weights.data[sv.weight_begin].cluster_index]->geometry_to_world;
+    for (std::uint32_t i = 0; i < sv.num_weights; ++i) {
+      const ufbx_skin_weight& sw = skin.weights.data[sv.weight_begin + i];
+      if (sw.weight <= 0) continue;
+      place(skin.clusters.data[sw.cluster_index]->geometry_to_world, static_cast<float>(sw.weight));
+      total += static_cast<float>(sw.weight);
+    }
   }
-  const ufbx_matrix nm = ufbx_matrix_for_normals(m);
-  p = vec(ufbx_transform_position(m, lp));
-  n = vec(ufbx_transform_direction(&nm, ln));
+  if (total > 0) {
+    p = p * (1.0f / total);
+    return;
+  }
+  p = n = Vec3{};
+  place(node.geometry_to_world, 1);
 }
 
 }  // namespace
@@ -123,6 +137,7 @@ Result<RigMesh> import_fbx_mesh(std::span<const std::byte> bytes, const Rig& rig
     tri.resize(mesh.max_face_triangles * 3);
     for (std::size_t inst = 0; inst < mesh.instances.count; ++inst) {
       const ufbx_node& node = *mesh.instances.data[inst];
+      const std::int16_t rigid_bone = skin ? std::int16_t{-1} : rig_bone(&node, by_name);
       // One part per material, in material order of first use.
       std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> by_material;
       std::vector<std::uint32_t> order;
@@ -154,6 +169,7 @@ Result<RigMesh> import_fbx_mesh(std::span<const std::byte> bytes, const Rig& rig
             std::array<std::int16_t, 4> jt{-1, -1, -1, -1};
             std::array<float, 4> wt{0, 0, 0, 0};
             if (skin) vertex_weights(*skin, mesh.vertex_indices.data[c], cluster_bone, jt, wt);
+            else if (rigid_bone >= 0) jt[0] = rigid_bone, wt[0] = 1;  // a prop under a bone moves with it
             out.joints.push_back(jt);
             out.weights.push_back(wt);
           }

@@ -28,6 +28,9 @@ struct FbxMesh {
   int bone = 0;
   std::string material = "Skin";
   std::string texture;  // texture file name as stored; "" = no texture
+  Vec3 bind_offset{};   // the skin was bound with the bone this far (file units) from where the file saves it
+  int parent = -1;      // node the mesh hangs under, −1 = scene root
+  int blend_bone = -1;  // ≥ 0: every vertex is weighted 0.5 to `bone` and 0.5 to this node
 };
 
 // up_axis 1 = Y up, 2 = Z up; unit_cm = centimetres per file unit (FBX UnitScaleFactor).
@@ -80,24 +83,38 @@ inline std::string fbx_text(std::span<const FbxNode> nodes, int up_axis = 1, dou
     if (!meshes[m].texture.empty())
       s += "\tTexture: " + at(3) + ", \"Texture::tex\", \"\" {\n\t\tType: \"TextureVideoClip\"\n\t\tVersion: 202\n\t\tFileName: \"" +
            meshes[m].texture + "\"\n\t\tRelativeFilename: \"" + meshes[m].texture + "\"\n\t}\n";
+    const auto world = [&](int bone) {  // bone world position, file units (bones here carry translation only)
+      Vec3 w{};
+      for (int b = bone; b >= 0; b = nodes[static_cast<std::size_t>(b)].parent) w = w + nodes[static_cast<std::size_t>(b)].t;
+      return w;
+    };
+    const std::string weight = meshes[m].blend_bone >= 0 ? "0.5" : "1";
+    if (meshes[m].blend_bone >= 0) {
+      const Vec3 w2 = world(meshes[m].blend_bone);
+      s += "\tDeformer: " + at(6) + ", \"SubDeformer::Cluster2\", \"Cluster\" {\n\t\tVersion: 100\n"
+           "\t\tIndexes: *3 {\n\t\t\ta: 0,1,2\n\t\t}\n\t\tWeights: *3 {\n\t\t\ta: 0.5,0.5,0.5\n\t\t}\n"
+           "\t\tTransform: *16 {\n\t\t\ta: 1,0,0,0,0,1,0,0,0,0,1,0," + v3(Vec3{} - w2) + ",1\n\t\t}\n"
+           "\t\tTransformLink: *16 {\n\t\t\ta: 1,0,0,0,0,1,0,0,0,0,1,0," + v3(w2) + ",1\n\t\t}\n\t}\n";
+    }
     if (meshes[m].bone >= 0) {
-      Vec3 w{};  // bone world position, file units (bones here carry translation only)
-      for (int b = meshes[m].bone; b >= 0; b = nodes[static_cast<std::size_t>(b)].parent) w = w + nodes[static_cast<std::size_t>(b)].t;
+      const Vec3 w = world(meshes[m].bone);
       s += "\tDeformer: " + at(4) + ", \"Deformer::Skin\", \"Skin\" {\n\t\tVersion: 101\n\t}\n";
       s += "\tDeformer: " + at(5) + ", \"SubDeformer::Cluster\", \"Cluster\" {\n\t\tVersion: 100\n"
-           "\t\tIndexes: *3 {\n\t\t\ta: 0,1,2\n\t\t}\n\t\tWeights: *3 {\n\t\t\ta: 1,1,1\n\t\t}\n"
-           "\t\tTransform: *16 {\n\t\t\ta: 1,0,0,0,0,1,0,0,0,0,1,0," + v3(Vec3{} - w) + ",1\n\t\t}\n"
-           "\t\tTransformLink: *16 {\n\t\t\ta: 1,0,0,0,0,1,0,0,0,0,1,0," + v3(w) + ",1\n\t\t}\n\t}\n";
+           "\t\tIndexes: *3 {\n\t\t\ta: 0,1,2\n\t\t}\n\t\tWeights: *3 {\n\t\t\ta: " + weight + "," + weight + "," + weight + "\n\t\t}\n"
+           "\t\tTransform: *16 {\n\t\t\ta: 1,0,0,0,0,1,0,0,0,0,1,0," + v3(Vec3{} - (w + meshes[m].bind_offset)) + ",1\n\t\t}\n"
+           "\t\tTransformLink: *16 {\n\t\t\ta: 1,0,0,0,0,1,0,0,0,0,1,0," + v3(w + meshes[m].bind_offset) + ",1\n\t\t}\n\t}\n";
     }
   }
   s += "}\nConnections:  {\n";
   for (std::size_t m = 0; m < meshes.size(); ++m) {
     const auto at = [&](int k) { return std::to_string(3000 + 10 * m + static_cast<std::size_t>(k)); };
-    s += "\tC: \"OO\"," + at(1) + ",0\n\tC: \"OO\"," + at(0) + "," + at(1) + "\n\tC: \"OO\"," + at(2) + "," + at(1) + "\n";
+    s += "\tC: \"OO\"," + at(1) + "," + (meshes[m].parent < 0 ? "0" : std::to_string(2000 + meshes[m].parent)) + "\n\tC: \"OO\"," + at(0) + "," + at(1) + "\n\tC: \"OO\"," + at(2) + "," + at(1) + "\n";
     if (!meshes[m].texture.empty()) s += "\tC: \"OP\"," + at(3) + "," + at(2) + ", \"DiffuseColor\"\n";
     if (meshes[m].bone >= 0)
       s += "\tC: \"OO\"," + at(4) + "," + at(0) + "\n\tC: \"OO\"," + at(5) + "," + at(4) + "\n\tC: \"OO\"," +
            std::to_string(2000 + meshes[m].bone) + "," + at(5) + "\n";
+    if (meshes[m].blend_bone >= 0)
+      s += "\tC: \"OO\"," + at(6) + "," + at(4) + "\n\tC: \"OO\"," + std::to_string(2000 + meshes[m].blend_bone) + "," + at(6) + "\n";
   }
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     s += "\tC: \"OO\"," + std::to_string(2000 + i) + "," + (nodes[i].parent < 0 ? "0" : std::to_string(2000 + nodes[i].parent)) + "\n";

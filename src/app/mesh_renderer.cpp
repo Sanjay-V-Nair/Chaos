@@ -304,7 +304,7 @@ void MeshRenderer::release_mesh() {
   posed_.fill(false);
 }
 
-Result<void> MeshRenderer::upload(const RigMesh& mesh, std::span<const std::optional<RgbaImage>> textures,
+Result<void> MeshRenderer::upload(const RigMesh& mesh, std::span<const std::shared_ptr<const RgbaImage>> textures,
                                   std::span<const Vec3> colors) {
   if (textures.size() != mesh.materials.size() || colors.size() != mesh.materials.size())
     return std::unexpected(make_error(Errc::invalid_argument, "mesh upload: one texture slot and one colour per material"));

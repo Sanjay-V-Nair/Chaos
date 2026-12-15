@@ -27,7 +27,7 @@ class MeshRenderer {
 
   // Replaces the mesh, one texture slot and one colour per material (a missing texture draws white × colour).
   // Waits for the device to go idle. An empty mesh draws nothing.
-  Result<void> upload(const RigMesh& mesh, std::span<const std::optional<RgbaImage>> textures, std::span<const Vec3> colors);
+  Result<void> upload(const RigMesh& mesh, std::span<const std::shared_ptr<const RgbaImage>> textures, std::span<const Vec3> colors);
 
   // Inside the RecordFn. Ignored unless it has one entry per uploaded vertex.
   void set_pose(const SkinnedVertices& v);
