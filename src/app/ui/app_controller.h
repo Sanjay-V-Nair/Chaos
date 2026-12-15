@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -41,6 +42,9 @@ class AppController {
   void load_rig(const std::filesystem::path& fbx);  // set_rig command, then re-bake; shows the rig
   void map_bone(int canonical, std::string rig_name);  // map_bone command ("" = unmapped), then re-bake
   void set_show_rig(bool on) { model_.show_rig = on && model_.rig_clip; }
+  void set_show_bones(bool on) { model_.show_bones = on; }
+  void set_material_texture(std::string material, std::string path);  // command ("" = no texture), then materials refresh
+  void set_material_color(std::string material, Vec3 rgb);            // command, then materials refresh
   void undo();
   void redo();
   void export_clip(std::string_view name);  // write_file_atomic to the project's export_path
@@ -54,6 +58,8 @@ class AppController {
   void after_command(const Result<void>& r);
   void rebake();
   void rebake_rig();  // session rig → model.rig, bone_map, rig_clip (cleared without a rig)
+  void load_rig_mesh();     // model.rig → rig_mesh and texture_candidates, when the rig file changed
+  void refresh_materials();  // session overrides + texture search → materials, textures
   void apply_analysis(Result<DetectionCache> result);
   using Job = std::function<Result<DetectionCache>(PoseEstimator&, BodyEstimator&)>;
   void start_job(std::string status, Job job);
@@ -68,6 +74,8 @@ class AppController {
   std::unique_ptr<VideoDecoder> still_decoder_;  // video view; next() yields frame still_next_
   std::uint32_t still_next_ = 0;
   std::uint64_t still_id_ = 0;
+  std::string mesh_path_;  // rig file rig_mesh was read from
+  std::map<std::string, std::optional<RgbaImage>> images_;  // decoded texture files, by path
 };
 
 // Frame index for time t: last frame with time ≤ t (no interpolation). 0 for an empty clip.

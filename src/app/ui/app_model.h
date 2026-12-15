@@ -1,14 +1,17 @@
 #pragma once
 
+#include "app/image_file.h"
 #include "codec/clip_codec.h"
 #include "project/analyze.h"
 #include "project/project.h"
 #include "rig/bone_map.h"
+#include "rig/rig_mesh.h"
 
 #include <atomic>
 #include <memory>
 #include <optional>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -30,6 +33,17 @@ struct VideoStill {
   std::vector<std::uint8_t> rgba;  // width × height × 4
 };
 
+// One FBX material as the Materials window shows it, with the session's overrides applied.
+struct MaterialView {
+  std::string name;
+  Vec3 color;
+  std::string texture_path;  // resolved image file, "" = none
+  bool found = false;        // texture_path exists
+  bool readable = false;     // and decoded
+  bool overridden = false;   // the session changes this material
+  bool operator==(const MaterialView&) const = default;
+};
+
 // Everything the panels show. Written only on the main thread, except `progress` (worker) and `busy`.
 struct AppModel {
   std::unique_ptr<Project> project;
@@ -43,6 +57,12 @@ struct AppModel {
   std::optional<BoneMap> bone_map;  // automatic mapping with the session's fixes
   std::optional<Clip> rig_clip;     // clip retargeted onto the rig
   bool show_rig = false;            // viewport draws rig_clip instead of clip
+  bool show_bones = true;           // bone lines over the rig mesh
+  std::optional<RigMesh> rig_mesh;  // the rig's meshes, view-only
+  std::vector<MaterialView> materials;              // by RigMesh material index
+  std::vector<std::optional<RgbaImage>> textures;   // decoded texture per material, nullopt = none or unreadable
+  std::vector<std::filesystem::path> texture_candidates;  // image files under the rig's folder
+  std::uint64_t mesh_version = 0;   // changes whenever rig_mesh, materials or textures change
 };
 
 }  // namespace chaos

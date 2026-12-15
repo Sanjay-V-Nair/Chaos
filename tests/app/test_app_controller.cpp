@@ -4,11 +4,13 @@
 #include "../media/synth_video.h"
 #include "../rig/rig_builders.h"
 #include "core/file_io.h"
+#include "image_write.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <thread>
 #include <vector>
 
@@ -203,4 +205,55 @@ TEST_CASE("controller loads a rig, maps it and exports RIGS") {
   c.undo();  // the rig
   CHECK_FALSE(model.rig);
   CHECK_FALSE(model.rig_clip);
+}
+
+TEST_CASE("controller shows rig materials and assigns a texture") {
+  const fs::path dir = fresh_dir("chaos_ctrl_mat");
+  const fs::path rig_dir = fresh_dir("chaos_ctrl_mat_rig");
+  fs::create_directories(rig_dir / "Textures");
+  const fs::path rig = rig_dir / "hero.fbx";
+  {
+    const std::vector<test::FbxMesh> meshes{{0, "Skin", "C:\\art\\body.png"}, {0, "Cap", "D:/x/cap.png"}};
+    const std::string text = test::fbx_text(test::mixamo_fbx_nodes(), 1, 1, meshes);
+    REQUIRE(write_file_atomic(rig, std::span(reinterpret_cast<const std::byte*>(text.data()), text.size())).has_value());
+  }
+  REQUIRE(test::write_png(rig_dir / "Textures" / "body.png", 2, 1, {255, 0, 0, 255, 0, 255, 0, 255}));
+  { std::ofstream(rig_dir / "Textures" / "cap.png") << "not an image"; }
+
+  AppModel model;
+  AppController c(model, kModels);
+  c.new_project(dir, CHAOS_DEMO_IMAGE);
+  c.start_analysis();
+  tick_until_idle(model, c);
+  REQUIRE(model.clip);
+  c.load_rig(rig);
+  INFO(model.status);
+  REQUIRE(model.rig_mesh);
+  CHECK(model.rig_mesh->positions.size() == 6);
+  REQUIRE(model.materials.size() == 2);
+  CHECK(model.materials[0].name == "Skin");
+  CHECK(model.materials[0].found);
+  CHECK(model.materials[0].readable);
+  REQUIRE(model.textures.size() == 2);
+  REQUIRE(model.textures[0]);
+  CHECK(model.textures[0]->width == 2);
+  CHECK(model.materials[1].found);
+  CHECK_FALSE(model.materials[1].readable);  // a broken file is shown, the rig still loads
+  CHECK_FALSE(model.textures[1]);
+  CHECK(model.texture_candidates.size() == 2);
+
+  const auto version = model.mesh_version;
+  c.set_material_texture("Skin", "");
+  CHECK_FALSE(model.textures[0]);
+  CHECK(model.materials[0].overridden);
+  CHECK(model.mesh_version > version);
+  c.set_material_color("Skin", {0, 0, 1});
+  CHECK(model.materials[0].color.z == 1.0f);
+  c.undo();
+  c.undo();
+  REQUIRE(model.textures[0]);
+  CHECK_FALSE(model.materials[0].overridden);
+  c.set_material_texture("Cap", (rig_dir / "Textures" / "body.png").string());
+  CHECK(model.materials[1].readable);
+  REQUIRE(model.textures[1]);
 }

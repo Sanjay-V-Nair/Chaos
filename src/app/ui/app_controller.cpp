@@ -4,6 +4,7 @@
 #include "project/session.h"
 #include "rig/fbx_import.h"
 #include "rig/retarget.h"
+#include "rig/texture_find.h"
 
 #include <algorithm>
 #include <cmath>
@@ -203,11 +204,13 @@ void AppController::rebake_rig() {
   model_.rig_clip.reset();
   const SessionModel& s = model_.project->session();
   model_.show_rig = model_.show_rig && !s.rig_path.empty() && model_.clip;
+  auto rig = s.rig_path.empty() ? Result<Rig>(std::unexpected(Error{})) : load_fbx(s.rig_path);
+  if (rig) model_.rig = std::move(*rig);
+  load_rig_mesh();
+  refresh_materials();
   if (s.rig_path.empty()) return;
-  auto rig = load_fbx(s.rig_path);
   if (!rig) return report(rig.error());
   // Keep the rig and its mapping even when a later step fails, so the Rig panel stays up to fix it.
-  model_.rig = std::move(*rig);
   const BoneMap automatic = map_bones(*model_.rig);
   auto map = apply_fixes(automatic, *model_.rig, s.bone_fixes);
   model_.bone_map = map ? *map : automatic;
@@ -220,6 +223,68 @@ void AppController::rebake_rig() {
   }
   model_.rig_clip = std::move(*clip);
   if (map->ambiguous) model_.status = "check the bone mapping in the Rig panel";
+}
+
+void AppController::load_rig_mesh() {
+  const std::string path = model_.rig ? model_.project->session().rig_path : std::string();
+  if (path == mesh_path_) return;
+  mesh_path_ = path;
+  model_.rig_mesh.reset();
+  model_.texture_candidates.clear();
+  images_.clear();
+  ++model_.mesh_version;
+  if (path.empty()) return;
+  auto mesh = load_fbx_mesh(path, *model_.rig);
+  if (!mesh) return report(mesh.error());  // the rig still works without its preview mesh
+  model_.rig_mesh = std::move(*mesh);
+  model_.texture_candidates = texture_candidates(std::filesystem::path(path).parent_path());
+}
+
+void AppController::refresh_materials() {
+  std::vector<MaterialView> views;
+  std::vector<std::optional<RgbaImage>> textures;
+  if (model_.rig_mesh) {
+    const SessionModel& s = model_.project->session();
+    const std::filesystem::path dir = std::filesystem::path(mesh_path_).parent_path();
+    for (const RigMaterial& m : model_.rig_mesh->materials) {
+      MaterialView v{m.name, m.color, {}, false, false, false};
+      std::optional<std::string> texture;
+      for (const MaterialOverride& o : s.material_overrides) {
+        if (o.material != m.name) continue;
+        v.overridden = true;
+        texture = o.texture;
+        if (o.color) v.color = *o.color;
+      }
+      if (texture) v.texture_path = *texture;
+      else if (const auto f = find_texture(dir, texture_file_name(m.texture))) v.texture_path = f->string();
+      std::error_code ec;
+      v.found = !v.texture_path.empty() && std::filesystem::is_regular_file(v.texture_path, ec);
+      std::optional<RgbaImage> image;
+      if (v.found) {
+        auto [it, fresh] = images_.try_emplace(v.texture_path);
+        if (fresh)
+          if (auto img = load_image(v.texture_path)) it->second = std::move(*img);
+        image = it->second;
+      }
+      v.readable = image.has_value();
+      views.push_back(std::move(v));
+      textures.push_back(std::move(image));
+    }
+  }
+  if (views == model_.materials) return;
+  model_.materials = std::move(views);
+  model_.textures = std::move(textures);
+  ++model_.mesh_version;
+}
+
+void AppController::set_material_texture(std::string material, std::string path) {
+  if (!model_.project || refuse_if_busy()) return;
+  after_command(model_.project->commands().execute(make_set_material_texture(model_.project->session(), std::move(material), std::move(path))));
+}
+
+void AppController::set_material_color(std::string material, Vec3 rgb) {
+  if (!model_.project || refuse_if_busy()) return;
+  after_command(model_.project->commands().execute(make_set_material_color(model_.project->session(), std::move(material), rgb)));
 }
 
 void AppController::load_rig(const std::filesystem::path& fbx) {
