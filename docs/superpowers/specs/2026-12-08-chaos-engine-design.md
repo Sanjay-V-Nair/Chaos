@@ -175,7 +175,7 @@ A project folder holds: source references (path + content hash), cached network 
 
 ### 9.1 FBX import (`rig`)
 - Read with **ufbx** (MIT). Not the Autodesk FBX SDK (closed source, restrictive redistribution).
-- Extract the bone tree, bind pose, bone lengths and joint orientations. Ignore meshes except for an optional preview.
+- Extract the bone tree, bind pose, bone lengths and joint orientations. Meshes are read only for the viewport preview (phase 4b): skinned on the CPU, lit, with base-colour textures found by file name under the FBX folder; texture and colour overrides are commands. See `2026-12-15-chaos-phase-4b-rig-view-design.md`.
 - Reject files with no skeleton, cycles, or non-uniform scale, with a clear message.
 
 ### 9.2 Bone mapping
@@ -321,7 +321,9 @@ All module boundaries return `std::expected<T, chaos::Error>`. No exceptions cro
 | 2 3D and cleanup | Full cleanup chain, Taylor lift with shortest-path signs, rotations, contacts, foot lock | Feet planted; stable angles on the evaluation set |
 | 2b Learned 3D | Shot cuts, SAM 3D Body per frame (`body3d`), detections cache v2, 3D cleanup chain; Taylor lift removed | BlackWidowTrim.mov and test.mp4: no flips, feet planted, upright landing pose |
 | 3 Codec | Codec v1, ACL comparison, reader fuzzing | 0.01 cm met on CMU and own clips |
-| 4 Rig and similarity | FBX import, bone mapping, similarity solver, score timeline, auto-tune, `RIGS` | Own FBX rig plays the solved clip; scores shown |
+| 4a Rig | FBX import, bone mapping, retarget, `RIGS` | Own FBX rig plays the solved clip |
+| 4b Rig view | Skinned mesh with materials and textures in the viewport, Materials window, Unreal-style default layout | Own FBX rig shows its textured mesh moving with the clip |
+| 4c Similarity | Similarity solver, score timeline, auto-tune | Scores shown on the rig's clip |
 | 5 Editor and key poses | Timeline, KLT-assisted correction, key poses, springs, props, events | Five-pose entry sequence built from images |
 | 6 Director and hardening | Director agent, driver bundling, LGPL compliance, perf pass, licence review | Plain-language edit works and rolls back; release build on a clean Mac |
 

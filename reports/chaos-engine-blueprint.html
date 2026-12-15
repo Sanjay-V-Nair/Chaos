@@ -106,7 +106,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <h1>Chaos Engine blueprint</h1>
 <p class="lede">Turn a reference clip or a handful of photos into a humanoid animation of about 3 KB per second. Trained vision models measure the body in every frame (person boxes, 2D joints, and a 3D body pose from SAM 3D Body); everything after them is geometry and signal processing you own, and an optional in-app agent only plans and drives engine commands.</p>
 <div class="figs">
-<div class="fg"><b>~3 KB/s</b><span>.chaos target, 50 bones at 30 fps (raw float: ~60 KB/s)</span></div>
+<div class="fg"><b>~2 KB/s</b><span>.chaos codec v1 measured on 22-bone clips at 0.01 cm (target ~3 KB/s for 50 bones; raw float: ~60 KB/s)</span></div>
 <div class="fg"><b>0.67 µs</b><span>ACL-class decode of a 44-bone pose on an iPad Pro</span></div>
 <div class="fg"><b>3</b><span>learned vision models, all offline and cached: YOLOX boxes, RTMPose 2D, SAM 3D Body 3D</span></div>
 <div class="fg"><b>0</b><span>AI calls needed to rebuild a .chaos file from its command log</span></div>
@@ -258,6 +258,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <li>Profile the compute plan once to catch layers falling back to CPU.</li>
 <li>No published M-series speed exists; benchmark on the M4 Pro before choosing size.</li>
 </ul>
+<p><b>In use (2026-12-15):</b> a YOLOX-m person detector trained on HumanArt finds the boxes, then RTMPose-m (Halpe-26, 256x192) finds the joints, both through ONNX Runtime 1.32 with the CoreML execution provider and a CPU fallback. SAM 3D Body runs on CPU only, because the CoreML provider aborts on its backbone.</p>
 <h3>Why not MediaPipe</h3>
 <p>Lighter, with metric world landmarks, but its current Tasks API lists no C++ target and the legacy solutions lost support in March 2023.</p>
 </div>
@@ -331,6 +332,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <p><b>Preview:</b> the One Euro filter, a low-pass whose cutoff rises with speed. Tune with beta = 0 and mincutoff near 1 Hz until stillness is clean, then raise beta by tens from 0.001 until fast moves stop lagging.</p>
 <p><b>Bake:</b> a second-order zero-lag Butterworth near 6 Hz. Running it forward then backward needs the design cutoff divided by 0.802. Give hands and feet a higher cutoff so impacts survive.</p>
 <p><code>fc = mincutoff + beta · |dx/dt|</code></p>
+<p><b>Added 2026-12-11: hold still bones.</b> After rotations are solved, a bone that only sways for at least 1/3 s is held on its mean pose. Allowed sway is 4° at full confidence and widens to 16° when the bone is poorly seen; a slow sweep (the two halves differ by more than half the limit) is kept as motion. Set per project with the "Hold still (deg)" slider, <code>set_hold_deg 0..20</code> or <code>--hold-deg</code> (0 = off); the clip records <code>hold_deg=</code>.</p>
 </div>
 <figure class="dg"><div class="fig" style="min-height:200px"><svg id="filt" role="img" aria-label="Noisy joint signal and its One Euro filtered version."></svg></div><figcaption>Illustrative signal: raw keypoint (teal) and filtered (green). The filter lags little on the fast rise and removes jitter when still.</figcaption></figure>
 </div>
@@ -415,23 +417,24 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <section id="rig" class="band"><div class="wrap">
 <h2>Optional FBX rig: solve on your own character and score how close it gets</h2>
 <p>Give Chaos an FBX with a skeleton and it reads the rig with ufbx (MIT; not the closed Autodesk SDK), maps its bones to the canonical skeleton, solves the motion on that rig too, and stores it in an optional RIGS chunk. A reader that ignores RIGS still gets canonical motion that plays on any character. The scoring loop is plain algorithms: no trained model and no agent.</p>
+<p><b>Built 2026-12-11 (phase 4a): import, mapping, retarget and RIGS.</b> ufbx v0.24.0 reads the skeleton; bones are sorted by depth with the largest tree first, and the bind pose comes from world transforms (non-uniform scale is refused; at most 1024 bones). Each rig bone gets a fixed correction that turns the canonical bind direction onto the rig's own bind direction; hands, head and toes take their parent's. Root travel is scaled by hip height above the lowest mapped joint, and the rig's feet stay on the rig's own floor. The rig's Hips must sit under its first bone, which alone carries root translation. Load a rig in the Rig panel (or <code>--rig file.fbx</code> on bake), check it with "Show rig", and fix a wrong bone with <code>map_bone &lt;Canonical&gt; &lt;rig bone|-&gt;</code>; every choice is an undoable command saved with the project. Export refuses to write a clip without RIGS once a rig is set. Gate rig: an AdvancedSkeleton FBX with 77 bones, 22 of 22 canonical bones mapped. Phase 4b adds the skinned, textured mesh to the viewport. The similarity solver, score timeline and auto-tune below are phase 4c and not built yet.</p>
 <div class="two">
 <figure class="dg">
 <div class="scroll"><svg class="mid" viewBox="0 0 520 330" role="img" aria-label="Bone mapping: user rig bone names matched to canonical bones by tree walk, name rules and Hungarian assignment.">
-<text x="20" y="22" class="tb">Your rig</text><text x="330" y="22" class="tb">Canonical (52 bones)</text>
+<text x="20" y="22" class="tb">Your rig</text><text x="330" y="22" class="tb">Canonical (22 bones)</text>
 <g id="bm"></g>
 </svg></div>
-<figcaption>Mapping in four steps: a DFS walk finds the spine and four limb chains by shape; name rules match common rigs (Mixamo, 3ds Max Biped, Unity-style); the Hungarian algorithm settles ties at lowest total cost; you confirm once and it is saved per rig.</figcaption>
+<figcaption>Mapping as built: rig names are normalized and matched through an alias table (Mixamo, 3ds Max Biped, AdvancedSkeleton, Unity-style); each pair costs a name term plus a chain term plus a bind-direction term; the Hungarian algorithm, with dummy columns for unmapped bones, picks the lowest total. A pass then swaps any parent and child the match turned upside down and flags the map for review. You confirm or fix it once; fixes are commands saved in the project.</figcaption>
 </figure>
 <div>
 <h3>Canonical skeleton and units</h3>
 <ul class="tight">
-<li>22 body bones (hips, 3 spine, neck, head; shoulder, upper arm, forearm, hand, thigh, shin, foot, toes per side) plus 3 joints on each of 10 fingers: 52 bones.</li>
+<li>22 body bones (hips, 3 spine, neck, head; shoulder, upper arm, forearm, hand, thigh, shin, foot, toes per side). Built today. Planned: 3 joints on each of 10 fingers, 52 bones in all.</li>
 <li>Unity Humanoid bone names, so mapping is trivial; nothing depends on Unity.</li>
 <li>Every bone stores a local rotation; only the hips also store position. No scale tracks.</li>
 <li>Right-handed, Y up, metres, seconds. Readers convert to their engine.</li>
 <li>Scale comes from the rig; without one, from a subject height you enter (default 1.75 m) and standard body proportions.</li>
-<li>Fingers come from RTMW hand points when visible and confident, otherwise from presets.</li>
+<li>Fingers (not built yet) will come from RTMW hand points when visible and confident, otherwise from presets.</li>
 </ul>
 <h3>Same output every run</h3>
 <p>Guaranteed on the same machine and build. 2D detections are cached in the project, so replaying the command log never re-runs the network.</p>
@@ -439,7 +442,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 </div>
 <div class="two" style="margin-top:26px">
 <div>
-<h3>The similarity solver loop</h3>
+<h3>The similarity solver loop (phase 4c, not built yet)</h3>
 <p>"Reinforced" here means a closed loop that repeats until the delta stops shrinking: simulate the pose, project it into the camera, compare with what the clip shows, adjust, repeat.</p>
 <ul class="tight">
 <li><b>Simulate:</b> forward kinematics, a DFS from the hips turning joint angles into joint positions.</li>
@@ -533,20 +536,21 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <p>Drop the largest of the four components (it is recoverable because the quaternion has length 1), store which one it was in 2 bits, and the other three in the range ±1/√2. At 9 bits each: 29 bits per rotation, with no visible artifacts.</p>
 <div class="bits" aria-label="2-bit index then three 9-bit components"><div class="k" style="flex:2">idx 2b</div><div style="flex:9">a · 9 bits</div><div style="flex:9">b · 9 bits</div><div style="flex:9">c · 9 bits</div></div>
 <p class="small">Effector-only storage (hips, head, hands, feet + runtime IK) looks 4x smaller but loses spine curve, shoulder shrug and elbow swivel, and no benchmark backs it. Store full quantized rotations plus contact channels so runtime IK corrects drift instead of rebuilding the pose.</p>
-<p class="pick">Decision to make: embed ACL itself (MIT, header-only C++11) and ship a native decoder or port its bitstream to C#, or use ACL as the encoder quality reference and ship a simpler, documented .chaos bitstream that a Burst C# decoder reads easily. The report leans to the second.</p>
+<p class="pick">Decided: ACL is the quality and size reference only (in the <code>chaos_codec_bench</code> comparison); .chaos ships its own documented bitstream that a Burst C# decoder can read.</p>
+<p><b>Built 2026-12-11 (phase 3): codec v1.</b> Track classes per clip; 16-frame segments; per-segment min and extent; bit rates 0 (one constant per segment), 3 to 16, or 23, picked greedily from leaves to root against object-space virtual-vertex error at 0.01 cm. Rotations drop one quaternion component per segment: the one whose smallest magnitude across the segment is largest. Gate met: within 0.01 cm on five CMU clips and four own clips; 1.00 to 1.03 times ACL's size on CMU, smaller on most own clips (test.mov is 1.28 times, mostly held bones). Reader fuzzing with ASan and UBSan found no crashes.</p>
 </div></section>
 
 <section id="format" class="band"><div class="wrap">
 <h2>The .chaos container: PNG-style chunks, little-endian, ready to memory-map</h2>
 <figure class="dg">
-<div class="scroll"><svg class="wide" viewBox="0 0 1100 300" role="img" aria-label="File layout: signature then chunks SKEL, TRAK, SEGM, CNTC, META, each with length, type, flags, payload and hash.">
+<div class="scroll"><svg class="wide" viewBox="0 0 1100 300" role="img" aria-label="File layout: signature then chunks SKEL, TRAK, SEGM, CNTC, CONF, META and optional RIGS, each with length, type, flags, payload and hash.">
 <g font-size="13">
 <rect class="bxr" x="10" y="30" width="120" height="60" rx="6"/><text x="20" y="56" class="tb">Signature</text><text x="20" y="76" class="t2">8 bytes</text>
-<rect class="bx" x="140" y="30" width="130" height="60" rx="6"/><text x="150" y="56" class="tb">SKEL</text><text x="150" y="76" class="t2">52 bones, bind</text>
+<rect class="bx" x="140" y="30" width="130" height="60" rx="6"/><text x="150" y="56" class="tb">SKEL</text><text x="150" y="76" class="t2">22 bones, bind</text>
 <rect class="bx" x="280" y="30" width="130" height="60" rx="6"/><text x="290" y="56" class="tb">TRAK</text><text x="290" y="76" class="t2">track classes</text>
 <rect class="bxd" x="420" y="30" width="160" height="60" rx="6"/><text x="430" y="56" class="tb">SEGM</text><text x="430" y="76" class="t2">packed samples</text>
 <rect class="bx" x="590" y="30" width="120" height="60" rx="6"/><text x="600" y="56" class="tb">CNTC</text><text x="600" y="76" class="t2">contact bits</text>
-<rect class="bx" x="720" y="30" width="110" height="60" rx="6"/><text x="730" y="56" class="tb">EVNT</text><text x="730" y="76" class="t2">prop, VFX, SFX</text>
+<rect class="bx" x="720" y="30" width="110" height="60" rx="6"/><text x="730" y="56" class="tb">CONF</text><text x="730" y="76" class="t2">bone confidence</text>
 <rect class="bx" x="840" y="30" width="110" height="60" rx="6"/><text x="850" y="56" class="tb">META</text><text x="850" y="76" class="t2">timebase, pts</text>
 <rect class="bxr" x="960" y="30" width="130" height="60" rx="6"/><text x="970" y="56" class="tb">RIGS</text><text x="970" y="76" class="t2">your rig, optional</text>
 </g>
@@ -561,7 +565,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 </svg></div>
 <figcaption>The signature's non-ASCII first byte and CR LF catch text-mode transfer damage. Little-endian and 16-byte alignment let Unity read SEGM straight into a NativeArray with no copy.</figcaption>
 </figure>
-<p style="margin-top:16px">RIGS holds your FBX rig's bones, the bone map to the canonical skeleton, and the same motion solved in that rig's bone space. It is ancillary, so any reader may skip it and fall back to the canonical tracks. Codec v0 (raw floats) is development-only and re-baked from projects; every version from v1 stays readable forever, and the layout allows decoding at import or sampling at play time. Keep the source timebase and each frame's presentation time in META, because phone and web video is often variable frame rate; resample to a uniform rate only at bake. Metadata is 15 to 23% of ACL output, so pack tables tightly. The chunk layout and versioning are fixed on day one; only the SEGM codec evolves.</p>
+<p style="margin-top:16px">RIGS holds your FBX rig's bones, the bone map to the canonical skeleton, and the same motion solved in that rig's bone space: a layout number, one signed index per canonical bone into the rig, then a complete inner v1 .chaos file for the rig. CONF holds the per-bone confidence. EVNT (prop, VFX and SFX events) comes with phase 5. RIGS is ancillary, so any reader may skip it and fall back to the canonical tracks. Codec v1 replaced the development-only v0 (raw floats) on 2026-12-11; every version from v1 stays readable forever, and the layout allows decoding at import or sampling at play time. Keep the source timebase and each frame's presentation time in META, because phone and web video is often variable frame rate; resample to a uniform rate only at bake. Metadata is 15 to 23% of ACL output, so pack tables tightly. The chunk layout and versioning are fixed on day one; only the SEGM codec evolves.</p>
 </div></section>
 
 <section id="stack" class="band"><div class="wrap">
@@ -614,6 +618,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <tr><td>Agent link</td><td>libcurl to the Claude Messages API</td><td>No official C++ SDK; manual tool loop</td></tr>
 <tr><td>Build and test</td><td>CMake presets, vcpkg manifest, GoogleTest or Catch2, libFuzzer</td><td>Golden files for the writer, fuzzing for the reader</td></tr>
 </tbody></table></div>
+<p class="small" style="margin-top:10px"><b>In use (2026-12-15):</b> CMake presets with FetchContent rather than vcpkg; FFmpeg n8.1.3 built from source (LGPL, shared libraries, VideoToolbox decode); ONNX Runtime 1.32; ACL v2.1.0 for the codec benchmark only; ufbx v0.24.0; xxHash 0.8.3; Vulkan through vk-bootstrap, GLFW 3.4 and Dear ImGui 1.92 docking; Catch2 v3 and libFuzzer. Not yet added: OpenCV, Eigen and Ceres (phase 4b), Taskflow, volk, VMA, ImGuizmo, ImPlot, libcurl (phase 6), and bundled drivers (phase 6).</p>
 </div></section>
 
 <section id="robust" class="band"><div class="wrap two">
@@ -704,7 +709,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 </div></section>
 
 <section id="build" class="band"><div class="wrap">
-<h2>Build order is the one open decision; the proposed phase map follows option B</h2>
+<h2>Build order: option B chosen; phases 0 to 3 done, 4a built</h2>
 <div class="two">
 <div>
 <h3>A · Format first</h3>
@@ -719,21 +724,23 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 </div>
 <div>
 <p>The research report itself suggests A, because the format is fully specified and testable now. B keeps that advantage by fixing the chunk layout and versioning on day one while the codec matures, and adds a working end-to-end tool early. The command system the Director needs exists from phase 0 in every option.</p>
-<p class="small">Phases below are a proposal for option B and will be detailed, with tasks and exit tests, in the written plan after the design is approved.</p>
+<p class="small">Option B was approved; each phase has a written plan in <code>docs/superpowers/plans/</code>. Status as of 2026-12-12. Phase 4 was split: 4a (import, mapping, retarget, RIGS), 4b (rig view: mesh, materials, layout) and 4c (similarity).</p>
 </div>
 </div>
 <div class="scroll" style="margin-top:18px"><table class="stack">
-<thead><tr><th>Phase</th><th>Goal</th><th>Sub-phases</th><th>Done when</th></tr></thead>
+<thead><tr><th>Phase</th><th>Goal</th><th>Sub-phases</th><th>Done when</th><th>Status</th></tr></thead>
 <tbody>
-<tr><td>0 Foundations</td><td>A project that builds, tests and fails safely</td><td>CMake presets and vcpkg; core error type, logging, atomic file I/O; command system with undo, log and transactions; frozen .chaos container; test and fuzz harness; Vulkan window with ImGui</td><td>App opens on MoltenVK; tests pass</td></tr>
-<tr><td>1 Vertical slice</td><td>Your clip moves a skeleton</td><td>FFmpeg decode with pts; RTMPose via ONNX Runtime; naive per-frame lift; .chaos v0 with raw samples; project file with cached detections; viewport playback</td><td>A 10 s static-camera clip plays as a skeleton and round-trips through .chaos</td></tr>
-<tr><td>2 3D and cleanup</td><td>Clean, game-ready rotations</td><td>Reject and fill; One Euro and Butterworth; bone lengths; Taylor lift with shortest-path signs; swing-twist rotations; contacts; foot-lock IK</td><td>Feet stay planted; joint angles stable on the evaluation set</td></tr>
-<tr><td>2b Learned 3D</td><td>Film clips work</td><td>Shot-cut detection; SAM 3D Body per frame via ONNX; detections cache v2 with 3D; 3D cleanup per shot; Taylor lift removed</td><td>BlackWidowTrim.mov and test.mp4: no flips, feet planted, upright landing</td></tr>
-<tr><td>3 Codec</td><td>0.01 cm error, about 3 KB/s expected</td><td>Track classes; segments; range reduction; variable bit rate against virtual-vertex error; ACL comparison; reader fuzzing</td><td>Error target met on CMU and on own clips</td></tr>
-<tr><td>4 Rig and similarity</td><td>Your character, scored</td><td>ufbx import; bone mapping (DFS, names, Hungarian); similarity solver; score timeline; auto-tune; RIGS chunk</td><td>Your FBX rig plays the solved clip with scores shown</td></tr>
-<tr><td>5 Editor and key poses</td><td>Fix and author by hand</td><td>Timeline and curve view; KLT-assisted joint correction; image key poses; springs; props and events</td><td>The five-pose entry sequence built from images</td></tr>
-<tr><td>6 Director and hardening</td><td>Plain-language edits, shippable tool</td><td>Director over libcurl: expand, plan, approve, parallel execution, rollback, verify; driver bundling; LGPL compliance; performance pass; licence review</td><td>A plain-language edit works and rolls back; release build on a clean Mac</td></tr>
-<tr><td>Next</td><td>Unity side</td><td>Unity-Reverse-Chaos plugin: decoder, retarget, runtime IK from contact channels</td><td>Discussed separately</td></tr>
+<tr><td>0 Foundations</td><td>A project that builds, tests and fails safely</td><td>CMake presets and vcpkg; core error type, logging, atomic file I/O; command system with undo, log and transactions; frozen .chaos container; test and fuzz harness; Vulkan window with ImGui</td><td>App opens on MoltenVK; tests pass</td><td>Done</td></tr>
+<tr><td>1 Vertical slice</td><td>Your clip moves a skeleton</td><td>FFmpeg decode with pts; RTMPose via ONNX Runtime; naive per-frame lift; .chaos v0 with raw samples; project file with cached detections; viewport playback</td><td>A 10 s static-camera clip plays as a skeleton and round-trips through .chaos</td><td>Done</td></tr>
+<tr><td>2 3D and cleanup</td><td>Clean, game-ready rotations</td><td>Reject and fill; One Euro and Butterworth; bone lengths; Taylor lift with shortest-path signs; swing-twist rotations; contacts; foot-lock IK</td><td>Feet stay planted; joint angles stable on the evaluation set</td><td>Done; Taylor lift later replaced in 2b</td></tr>
+<tr><td>2b Learned 3D</td><td>Film clips work</td><td>Shot-cut detection; SAM 3D Body per frame via ONNX; detections cache v2 with 3D; 3D cleanup per shot; Taylor lift removed</td><td>BlackWidowTrim.mov and test.mp4: no flips, feet planted, upright landing</td><td>Built; gate not met (BlackWidow: 16 flips, 13.3° jitter p95)</td></tr>
+<tr><td>3 Codec</td><td>0.01 cm error, about 3 KB/s expected</td><td>Track classes; segments; range reduction; variable bit rate against virtual-vertex error; ACL comparison; reader fuzzing</td><td>Error target met on CMU and on own clips</td><td>Done; gate met</td></tr>
+<tr><td>4a Rig</td><td>Your character</td><td>ufbx import; bone mapping (names, chains, bind directions, Hungarian); fixes as commands; retarget; RIGS chunk; Rig panel</td><td>Your FBX rig plays the solved clip</td><td>Built; in-app check pending</td></tr>
+<tr><td>4b Rig view</td><td>See your character</td><td>Skinned mesh with materials and textures; Materials window; Unreal-style default layout</td><td>Your rig's textured mesh moves with the clip</td><td>In progress</td></tr>
+<tr><td>4c Similarity</td><td>Your character, scored</td><td>Similarity solver (Ceres); score timeline; auto-tune</td><td>Scores shown on the rig's clip</td><td>Not started</td></tr>
+<tr><td>5 Editor and key poses</td><td>Fix and author by hand</td><td>Timeline and curve view; KLT-assisted joint correction; image key poses; springs; props and events</td><td>The five-pose entry sequence built from images</td><td>Not started</td></tr>
+<tr><td>6 Director and hardening</td><td>Plain-language edits, shippable tool</td><td>Director over libcurl: expand, plan, approve, parallel execution, rollback, verify; driver bundling; LGPL compliance; performance pass; licence review</td><td>A plain-language edit works and rolls back; release build on a clean Mac</td><td>Not started</td></tr>
+<tr><td>Next</td><td>Unity side</td><td>Unity-Reverse-Chaos plugin: decoder, retarget, runtime IK from contact channels</td><td>Discussed separately</td><td>Not started</td></tr>
 </tbody></table></div>
 </div></section>
 

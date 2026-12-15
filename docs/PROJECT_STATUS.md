@@ -1,6 +1,6 @@
 # Chaos Engine: project status
 
-Last updated: 2026-12-11. Branch `phase2-3d-cleanup` (pushed), latest commit `cffeacf`.
+Last updated: 2026-12-12. Branch `main` (pushed), latest commit `36fcf8d`.
 
 This file is the hand-off summary: what is built, what was learned, what is still wrong. The binding design is
 `docs/superpowers/specs/2026-12-08-chaos-engine-design.md` (§15 lists the phases); the long-form explainer is
@@ -38,7 +38,8 @@ Pipeline: decode (FFmpeg) → person boxes (YOLOX, HumanArt) → 2D joints (RTMP
 | 2b follow-ups | Done (2026-12-11) | See "Since phase 2b" below |
 | 3 Codec | Done (2026-12-11, branch `phase3-codec`) | Codec v1, ACL comparison, reader fuzzing. Gate met: 0.01 cm on 5 CMU and 4 own clips, 1.00–1.03× ACL size on CMU |
 | 4a Rig | Built (2026-12-11, branch `phase4a-rig`); in-app check pending | FBX import (ufbx), bone mapping with fixes as commands, retarget, `RIGS` chunk, `--rig`, Rig panel. Gate rig `Main_Rig.fbx` (AdvancedSkeleton, 77 bones): 22/22 mapped, flagged for review (upper arms matched by shape); needed the parent/child swap fix |
-| 4b Similarity | Not started | Similarity solver (Ceres), score timeline |
+| 4b Rig view | In progress (branch `phase4b-rig-view`) | Skinned textured mesh in the viewport, Materials window, default layout |
+| 4c Similarity | Not started | Similarity solver (Ceres), score timeline, auto-tune |
 | 5 Editor and key poses | Not started | Timeline, KLT-assisted correction, key poses, springs, props, events |
 | 6 Director and hardening | Not started | Director agent, bundling, LGPL compliance, perf, licence review |
 
