@@ -235,6 +235,7 @@ Result<bool> VkContext::recreate_swapchain() {
   vkDeviceWaitIdle(device());
   if (auto r = create_swapchain(); !r) return std::unexpected(r.error());
   needs_recreate_ = false;
+  log(LogLevel::debug, "swapchain recreated " + std::to_string(width) + "x" + std::to_string(height));
   return true;
 }
 

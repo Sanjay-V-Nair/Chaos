@@ -1,6 +1,7 @@
 #include "app/ui/panels.h"
 
 #include "app/ui/layout.h"
+#include "core/log.h"
 #include "rig/texture_find.h"
 #include "solve/skeleton.h"
 
@@ -95,7 +96,10 @@ void Panels::dockspace() {
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   const ImGuiID id = ImGui::GetID("ChaosDockspace");
   const ImGuiDockNode* node = ImGui::DockBuilderGetNode(id);
-  if (reset_layout_ || !node || !node->IsSplitNode()) build_default_layout(id, vp->WorkSize);
+  if (reset_layout_ || !node || !node->IsSplitNode()) {
+    log(LogLevel::info, std::string("window layout: ") + (reset_layout_ ? "reset" : "default (first run)"));
+    build_default_layout(id, vp->WorkSize);
+  }
   reset_layout_ = false;
   ImGui::DockSpaceOverViewport(id, vp, ImGuiDockNodeFlags_PassthruCentralNode);
 }
@@ -354,7 +358,7 @@ void Panels::materials_panel(const AppModel& model, AppController& controller) {
     return;
   }
   if (model.materials.empty()) ImGui::TextDisabled("This rig has no meshes.");
-  if (ImGui::BeginTable("materials", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+  if (ImGui::BeginTable("materials", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
     ImGui::TableSetupColumn("Colour", ImGuiTableColumnFlags_WidthFixed);
     ImGui::TableSetupColumn("Material");
     ImGui::TableSetupColumn("Texture");

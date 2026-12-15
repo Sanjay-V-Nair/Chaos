@@ -1,5 +1,7 @@
 #include "app/ui/app_controller.h"
 
+#include "core/log.h"
+
 #include "core/file_io.h"
 #include "project/session.h"
 #include "rig/fbx_import.h"
@@ -11,6 +13,11 @@
 #include <utility>
 
 namespace chaos {
+namespace {
+double seconds_since(std::chrono::steady_clock::time_point t) {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+}
+}  // namespace
 
 std::size_t frame_at(const Clip& clip, double t) {
   if (clip.frames() == 0) return 0;
@@ -31,7 +38,10 @@ AppController::~AppController() {
 
 void AppController::report(const Error& e) {
   model_.status = "error: " + std::string(to_string(e.code)) + ": " + e.message;
+  log(LogLevel::error, model_.status);
 }
+
+void AppController::action(std::string_view what) { log(LogLevel::debug, "action " + std::string(what)); }
 
 bool AppController::refuse_if_busy() {
   if (model_.busy) model_.status = "analysis running: cancel it first";
@@ -39,6 +49,7 @@ bool AppController::refuse_if_busy() {
 }
 
 void AppController::new_project(const std::filesystem::path& dir, const std::filesystem::path& video) {
+  action("new_project dir=" + dir.string() + " video=" + video.string());
   if (refuse_if_busy()) return;
   auto p = Project::create(dir, video);
   if (!p) return report(p.error());
@@ -51,6 +62,7 @@ void AppController::new_project(const std::filesystem::path& dir, const std::fil
 }
 
 void AppController::open_project(const std::filesystem::path& dir) {
+  action("open_project " + dir.string());
   if (refuse_if_busy()) return;
   auto p = Project::open(dir);
   if (!p) return report(p.error());
@@ -78,6 +90,8 @@ void AppController::start_job(std::string status, Job job) {
   model_.progress.cancel = false;
   model_.busy = true;
   model_.status = std::move(status);
+  job_started_ = std::chrono::steady_clock::now();
+  log(LogLevel::info, "job started: " + model_.status);
   worker_ = std::thread([this, job = std::move(job)] {
     auto run = [&]() -> Result<DetectionCache> {
       auto pose = PoseEstimator::create(models_);
@@ -93,6 +107,7 @@ void AppController::start_job(std::string status, Job job) {
 }
 
 void AppController::start_analysis(bool deep) {
+  action(std::string("start_analysis deep=") + (deep ? "1" : "0"));
   if (!model_.project) return start_job("", {});  // reports "open or create a project first"
   box_job_ = false;
   // The worker gets copies: the project may not be touched off the main thread.
@@ -104,6 +119,7 @@ void AppController::start_analysis(bool deep) {
 }
 
 void AppController::start_box_tracking() {
+  action("start_box_tracking");
   if (!model_.project || !model_.project->detections()) {
     model_.status = "analyse the video first";
     return;
@@ -120,16 +136,19 @@ void AppController::start_box_tracking() {
 }
 
 void AppController::add_subject_box(SubjectBox b) {
+  action("add_subject_box frame=" + std::to_string(b.frame));
   if (!model_.project || refuse_if_busy()) return;
   after_command(model_.project->commands().execute(make_add_subject_box(model_.project->session(), b)));
 }
 
 void AppController::clear_subject_boxes() {
+  action("clear_subject_boxes");
   if (!model_.project || refuse_if_busy()) return;
   after_command(model_.project->commands().execute(make_clear_subject_boxes(model_.project->session())));
 }
 
 void AppController::show_frame(std::uint32_t frame) {
+  action("show_frame " + std::to_string(frame));
   if (!model_.project || (model_.still && model_.still->frame == frame)) return;
   // shortcut: decodes forward from the start (or the last shown frame); slow to jump around long clips, add
   // seeking when clips get long.
@@ -162,6 +181,7 @@ void AppController::show_frame(std::uint32_t frame) {
 }
 
 void AppController::cancel_analysis() {
+  action("cancel_analysis");
   if (model_.busy) model_.progress.cancel = true;
 }
 
@@ -204,7 +224,11 @@ void AppController::rebake_rig() {
   model_.rig_clip.reset();
   const SessionModel& s = model_.project->session();
   model_.show_rig = model_.show_rig && !s.rig_path.empty() && model_.clip;
+  const auto t0 = std::chrono::steady_clock::now();
   auto rig = s.rig_path.empty() ? Result<Rig>(std::unexpected(Error{})) : load_fbx(s.rig_path);
+  if (!s.rig_path.empty())
+    log(LogLevel::debug, "rig read in " + std::to_string(seconds_since(t0)) + " s: " +
+                             (rig ? std::to_string(rig->names.size()) + " bones" : "failed: " + rig.error().message));
   if (rig) model_.rig = std::move(*rig);
   load_rig_mesh();
   refresh_materials();
@@ -235,8 +259,11 @@ void AppController::load_rig_mesh() {
   found_textures_.clear();
   ++model_.mesh_version;
   if (path.empty()) return;
+  const auto t0 = std::chrono::steady_clock::now();
   auto mesh = load_fbx_mesh(path, *model_.rig);
   if (!mesh) return report(mesh.error());  // the rig still works without its preview mesh
+  log(LogLevel::info, "rig mesh read in " + std::to_string(seconds_since(t0)) + " s: " + std::to_string(mesh->positions.size()) +
+                          " corners, " + std::to_string(mesh->parts.size()) + " parts, " + std::to_string(mesh->materials.size()) + " materials");
   model_.rig_mesh = std::move(*mesh);
   const std::filesystem::path dir = std::filesystem::path(path).parent_path();
   model_.texture_candidates = texture_candidates(dir);
@@ -270,8 +297,13 @@ void AppController::refresh_materials() {
       std::shared_ptr<const RgbaImage> image;
       if (v.found) {
         auto [it, fresh] = images_.try_emplace(v.texture_path);
-        if (fresh)
-          if (auto img = load_image(v.texture_path)) it->second = std::make_shared<const RgbaImage>(std::move(*img));
+        if (fresh) {
+          auto img = load_image(v.texture_path);
+          if (img) it->second = std::make_shared<const RgbaImage>(std::move(*img));
+          log(img ? LogLevel::debug : LogLevel::warn,
+              "texture " + v.texture_path + " for '" + m.name + "': " +
+                  (img ? std::to_string(img->width) + "x" + std::to_string(img->height) : "unreadable: " + img.error().message));
+        }
         image = it->second;
         used.emplace(v.texture_path, image);
       }
@@ -282,22 +314,26 @@ void AppController::refresh_materials() {
   }
   images_ = std::move(used);  // drop images no material shows any more
   if (views == model_.materials) return;
+  log(LogLevel::debug, "materials refreshed: " + std::to_string(views.size()));
   model_.materials = std::move(views);
   model_.textures = std::move(textures);
   ++model_.mesh_version;
 }
 
 void AppController::set_material_texture(std::string material, std::string path) {
+  action("set_material_texture '" + material + "' -> '" + path + "'");
   if (!model_.project || refuse_if_busy()) return;
   after_command(model_.project->commands().execute(make_set_material_texture(model_.project->session(), std::move(material), std::move(path))));
 }
 
 void AppController::set_material_color(std::string material, Vec3 rgb) {
+  action("set_material_color '" + material + "' " + std::to_string(rgb.x) + " " + std::to_string(rgb.y) + " " + std::to_string(rgb.z));
   if (!model_.project || refuse_if_busy()) return;
   after_command(model_.project->commands().execute(make_set_material_color(model_.project->session(), std::move(material), rgb)));
 }
 
 void AppController::load_rig(const std::filesystem::path& fbx) {
+  action("load_rig " + fbx.string());
   if (!model_.project || refuse_if_busy()) return;
   std::error_code ec;
   const std::string path = fbx.empty() ? std::string() : std::filesystem::absolute(fbx, ec).string();  // empty clears
@@ -307,6 +343,7 @@ void AppController::load_rig(const std::filesystem::path& fbx) {
 }
 
 void AppController::map_bone(int canonical, std::string rig_name) {
+  action("map_bone " + std::to_string(canonical) + " -> '" + rig_name + "'");
   if (!model_.project || refuse_if_busy()) return;
   after_command(model_.project->commands().execute(make_map_bone(model_.project->session(), {canonical, std::move(rig_name)})));
 }
@@ -319,36 +356,43 @@ void AppController::after_command(const Result<void>& r) {
 }
 
 void AppController::select_subject(SubjectChoice c) {
+  action("select_subject frame=" + std::to_string(c.frame) + " index=" + std::to_string(c.index));
   if (!model_.project || refuse_if_busy()) return;
   after_command(model_.project->commands().execute(make_select_subject(model_.project->session(), c)));
 }
 
 void AppController::set_subject_height(float metres) {
+  action("set_subject_height " + std::to_string(metres));
   if (!model_.project || refuse_if_busy()) return;
   after_command(model_.project->commands().execute(make_set_subject_height(model_.project->session(), metres)));
 }
 
 void AppController::set_hold_deg(float deg) {
+  action("set_hold_deg " + std::to_string(deg));
   if (!model_.project || refuse_if_busy()) return;
   after_command(model_.project->commands().execute(make_set_hold_deg(model_.project->session(), deg)));
 }
 
 void AppController::set_contact(ContactOverride o) {
+  action("set_contact foot=" + std::to_string(static_cast<int>(o.foot)) + " frames=" + std::to_string(o.first) + ".." + std::to_string(o.last) + " planted=" + std::to_string(o.planted));
   if (!model_.project || refuse_if_busy()) return;
   after_command(model_.project->commands().execute(make_set_contact(model_.project->session(), o)));
 }
 
 void AppController::undo() {
+  action("undo");
   if (!model_.project || refuse_if_busy()) return;
   after_command(model_.project->commands().undo());
 }
 
 void AppController::redo() {
+  action("redo");
   if (!model_.project || refuse_if_busy()) return;
   after_command(model_.project->commands().redo());
 }
 
 void AppController::export_clip(std::string_view name) {
+  action("export_clip " + std::string(name));
   if (!model_.project || !model_.clip) {
     model_.status = "nothing to export";
     return;
@@ -367,6 +411,7 @@ void AppController::export_clip(std::string_view name) {
 }
 
 void AppController::open_chaos(const std::filesystem::path& file) {
+  action("open_chaos " + file.string());
   auto bytes = read_file(file);
   if (!bytes) return report(bytes.error());
   auto clip = decode_clip(*bytes);
@@ -391,9 +436,17 @@ void AppController::tick(double dt_s) {
     std::lock_guard lock(slot_mutex_);
     done.swap(slot_);
   }
-  if (!done) return;
-  if (worker_.joinable()) worker_.join();
-  apply_analysis(std::move(*done));
+  if (done) {
+    if (worker_.joinable()) worker_.join();
+    log(LogLevel::info, "job finished in " + std::to_string(seconds_since(job_started_)) + " s: " +
+                            (*done ? std::string("ok") : "failed: " + done->error().message));
+    apply_analysis(std::move(*done));
+  }
+  // Every status the user sees, once, as it changes.
+  if (model_.status != logged_status_) {
+    logged_status_ = model_.status;
+    log(LogLevel::info, "status: " + logged_status_);
+  }
 }
 
 }  // namespace chaos

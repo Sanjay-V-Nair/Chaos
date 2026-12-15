@@ -103,6 +103,12 @@ Lambert), light fixed over the camera's shoulder). The main loop draws the mesh 
 - Rig window gains a "Mesh" checkbox.
 - Main menu bar: Window → Reset layout. The arrangement is saved per user in
   `~/Library/Application Support/Chaos Engine/layout.ini`; the status bar is a viewport side bar below the docks.
+- Event log (added during 4b, after a crash on rig load): every run of the app writes
+  `~/Library/Logs/Chaos Engine/chaos-<start time>-<pid>.log`, newest 20 kept. One line per event, all levels, flushed
+  per line: start (args, cwd), GPU, every user action with its arguments, every command executed / undone / redone,
+  job start and finish with duration, every status line, rig, mesh and texture reads with sizes and timings, mesh
+  uploads, swapchain recreates, window events, layout builds, exit code. A fatal signal or `std::terminate` writes the
+  cause and a backtrace; sanitizer reports go to `<log>.sanitizer.<pid>` beside it.
 - Default layout, built when the dockspace has no saved split or on reset:
   left 18% Project, Subject, Export; right 25% split into Rig (top 45%, the Outliner position) and Materials,
   Contacts (bottom, the Details position); bottom 28% of the centre Video, Playback; the centre stays empty.

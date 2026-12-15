@@ -12,6 +12,9 @@
 #include <imgui_internal.h>  // RegisterUserTexture
 
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
 #include <csignal>
 #include <cstdio>
 #include <string_view>
@@ -29,6 +32,8 @@ void print_gpu(const chaos::GpuInfo& gpu) {
 
 int fail(const chaos::Error& e) {
   std::fprintf(stderr, "error: %s: %s\n", std::string(chaos::to_string(e.code)).c_str(), e.message.c_str());
+  if (!chaos::log_file_path().empty())
+    chaos::log(chaos::LogLevel::debug, "fatal error: " + std::string(chaos::to_string(e.code)) + ": " + e.message);  // file only
   return 1;
 }
 
@@ -75,8 +80,14 @@ int run_window(GLFWwindow* window, const chaos::PoseModelPaths& models) {
       for (const auto& m : model.materials) colors.push_back(m.color);
       const chaos::RigMesh none;
       const bool has = model.rig_mesh && model.materials.size() == model.rig_mesh->materials.size();
-      if (auto up = (*mesh)->upload(has ? *model.rig_mesh : none, model.textures, colors); !up)
+      const auto t0 = std::chrono::steady_clock::now();
+      const chaos::RigMesh& shown = has ? *model.rig_mesh : none;
+      if (auto up = (*mesh)->upload(shown, model.textures, colors); !up)
         chaos::log(chaos::LogLevel::error, "rig mesh upload: " + up.error().message);
+      else
+        chaos::log(chaos::LogLevel::debug, "rig mesh uploaded: " + std::to_string(shown.positions.size()) + " corners, " +
+                                               std::to_string(shown.materials.size()) + " materials, " +
+                                               std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()) + " s");
     }
     const auto lines = chaos::viewport_lines(model);
     const auto skinned = chaos::viewport_mesh(model);
@@ -93,6 +104,7 @@ int run_window(GLFWwindow* window, const chaos::PoseModelPaths& models) {
     });
     if (!drawn) return fail(drawn.error());
   }
+  chaos::log(chaos::LogLevel::info, "window closed");
   return 0;  // locals are destroyed in reverse order: controller, then skeleton, ui, vk
 }
 
@@ -113,6 +125,21 @@ int main(int argc, char** argv) {
   if (argc > 1 && std::string_view(argv[1]) == "--bake") return chaos::run_bake(argc, argv, models);
   if (argc > 1 && std::string_view(argv[1]) == "--eval") return chaos::run_eval(argc, argv, models);
 
+  // The event log for this run: what happened, in order, for whoever debugs it next (including an agent).
+  if (const char* home = std::getenv("HOME"); home && *home) {
+    if (auto path = chaos::open_log_file(std::filesystem::path(home) / "Library/Logs/Chaos Engine")) {
+      chaos::install_crash_log();
+      std::fprintf(stderr, "event log: %s\n", path->c_str());
+    } else {
+      chaos::log(chaos::LogLevel::warn, path.error().message);
+    }
+  }
+  {
+    std::string args;
+    for (int i = 0; i < argc; ++i) args += std::string(i ? " " : "") + argv[i];
+    std::error_code ec;
+    chaos::log(chaos::LogLevel::info, "start: " + args + " (cwd " + std::filesystem::current_path(ec).string() + ")");
+  }
   std::signal(SIGINT, [](int) { g_quit = 1; });
   std::signal(SIGTERM, [](int) { g_quit = 1; });
   glfwSetErrorCallback([](int code, const char* msg) {
@@ -121,8 +148,20 @@ int main(int argc, char** argv) {
   if (!glfwInit()) return fail(chaos::make_error(chaos::Errc::vulkan, "glfwInit failed"));
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
   GLFWwindow* window = glfwCreateWindow(1280, 800, "Chaos Engine", nullptr, nullptr);
+  if (window) {
+    glfwSetFramebufferSizeCallback(window, [](GLFWwindow*, int w, int h) {
+      chaos::log(chaos::LogLevel::debug, "window framebuffer " + std::to_string(w) + "x" + std::to_string(h));
+    });
+    glfwSetWindowIconifyCallback(window, [](GLFWwindow*, int on) {
+      chaos::log(chaos::LogLevel::debug, std::string("window ") + (on ? "minimized" : "restored"));
+    });
+    glfwSetWindowFocusCallback(window, [](GLFWwindow*, int on) {
+      chaos::log(chaos::LogLevel::debug, std::string("window focus ") + (on ? "gained" : "lost"));
+    });
+  }
   int code = window ? guarded_run(window, models) : fail(chaos::make_error(chaos::Errc::vulkan, "cannot create window"));
   if (window) glfwDestroyWindow(window);
   glfwTerminate();
+  chaos::log(chaos::LogLevel::info, "exit code " + std::to_string(code));
   return code;
 }

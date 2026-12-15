@@ -1,5 +1,7 @@
 #include "command/command_stack.h"
 
+#include "core/log.h"
+
 namespace chaos {
 namespace {
 
@@ -54,8 +56,12 @@ Result<std::unique_ptr<Command>> CommandRegistry::make(std::string_view name, st
 Result<void> CommandStack::execute(std::unique_ptr<Command> cmd) {
   if (!cmd) return fail(Errc::invalid_argument, "null command");
   if (auto r = check_loggable(*cmd); !r) return r;
-  if (auto r = cmd->apply(); !r) return r;
+  if (auto r = cmd->apply(); !r) {
+    chaos::log(LogLevel::warn, "command refused: " + exec_line(*cmd) + ": " + r.error().message);
+    return r;
+  }
   log_.push_back(exec_line(*cmd));
+  chaos::log(LogLevel::debug, "command " + log_.back());
   Group g;
   g.push_back(std::move(cmd));
   undo_.push_back(std::move(g));
@@ -71,7 +77,10 @@ Result<void> CommandStack::transaction(std::vector<std::unique_ptr<Command>> cmd
   }
   if (auto r = apply_all(cmds); !r) return r;
   log_.push_back("begin");
-  for (const auto& c : cmds) log_.push_back(exec_line(*c));
+  for (const auto& c : cmds) {
+    log_.push_back(exec_line(*c));
+    chaos::log(LogLevel::debug, "command (transaction) " + log_.back());
+  }
   log_.push_back("end");
   undo_.push_back(std::move(cmds));
   redo_.clear();
@@ -84,6 +93,7 @@ Result<void> CommandStack::undo() {
   redo_.push_back(std::move(undo_.back()));
   undo_.pop_back();
   log_.push_back("undo");
+  chaos::log(LogLevel::debug, "command undo");
   return {};
 }
 
@@ -93,6 +103,7 @@ Result<void> CommandStack::redo() {
   undo_.push_back(std::move(redo_.back()));
   redo_.pop_back();
   log_.push_back("redo");
+  chaos::log(LogLevel::debug, "command redo");
   return {};
 }
 

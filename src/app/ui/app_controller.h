@@ -6,6 +6,7 @@
 #include "pose2d/subject_track.h"
 #include "solve/contact_types.h"
 
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -14,6 +15,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <thread>
 
@@ -41,20 +43,32 @@ class AppController {
   void set_contact(ContactOverride o);    // command, then re-bake
   void load_rig(const std::filesystem::path& fbx);  // set_rig command, then re-bake; shows the rig
   void map_bone(int canonical, std::string rig_name);  // map_bone command ("" = unmapped), then re-bake
-  void set_show_rig(bool on) { model_.show_rig = on && model_.rig_clip; }
-  void set_show_mesh(bool on) { model_.show_mesh = on; }
+  void set_show_rig(bool on) {
+    action(std::string("set_show_rig ") + (on ? "1" : "0"));
+    model_.show_rig = on && model_.rig_clip;
+  }
+  void set_show_mesh(bool on) {
+    action(std::string("set_show_mesh ") + (on ? "1" : "0"));
+    model_.show_mesh = on;
+  }
   void set_material_texture(std::string material, std::string path);  // command ("" = no texture), then materials refresh
   void set_material_color(std::string material, Vec3 rgb);            // command, then materials refresh
   void undo();
   void redo();
   void export_clip(std::string_view name);  // write_file_atomic to the project's export_path
   void open_chaos(const std::filesystem::path& file);  // decode_clip (codec v1) into model.clip
-  void set_playback(const Playback& pb) { model_.playback = pb; }  // play/pause, scrub, speed
+  void set_playback(const Playback& pb) {  // play/pause, scrub, speed; called every frame, logged on change
+    const Playback& was = model_.playback;
+    if (pb.playing != was.playing || pb.speed != was.speed || (!pb.playing && pb.time_s != was.time_s))
+      action("playback playing=" + std::to_string(pb.playing) + " time=" + std::to_string(pb.time_s) + " speed=" + std::to_string(pb.speed));
+    model_.playback = pb;
+  }
   void tick(double dt_s);  // advances playback, joins a finished worker, applies its result
 
  private:
   bool refuse_if_busy();
-  void report(const Error& e);
+  void report(const Error& e);  // status line and the error log
+  void action(std::string_view what);  // logs one user action
   void after_command(const Result<void>& r);
   void rebake();
   void rebake_rig();  // session rig → model.rig, bone_map, rig_clip (cleared without a rig)
@@ -74,6 +88,8 @@ class AppController {
   std::unique_ptr<VideoDecoder> still_decoder_;  // video view; next() yields frame still_next_
   std::uint32_t still_next_ = 0;
   std::uint64_t still_id_ = 0;
+  std::chrono::steady_clock::time_point job_started_{};
+  std::string logged_status_;  // last status written to the log
   std::string mesh_path_;  // rig file rig_mesh was read from
   std::map<std::string, std::shared_ptr<const RgbaImage>> images_;  // decoded texture files in use, by path; null = unreadable
   std::vector<std::string> found_textures_;  // per rig_mesh material: the file its FBX texture name was found at, or ""

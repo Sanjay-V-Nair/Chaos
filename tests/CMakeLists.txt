@@ -4,6 +4,7 @@ add_executable(chaos_tests
   core/test_file_io.cpp
   core/test_hash.cpp
   core/test_math.cpp
+  core/test_log.cpp
   codec/test_container_write.cpp
   codec/test_container_read.cpp
   codec/test_quantize.cpp
@@ -55,7 +56,7 @@ if(CHAOS_MEDIA)
 endif()
 
 if(TARGET chaos_app_lib)
-  target_sources(chaos_tests PRIVATE app/test_orbit_camera.cpp app/test_app_controller.cpp app/test_image_file.cpp app/test_mesh_renderer.cpp app/test_layout.cpp)
+  target_sources(chaos_tests PRIVATE app/test_orbit_camera.cpp app/test_app_controller.cpp app/test_image_file.cpp app/test_mesh_renderer.cpp app/test_layout.cpp app/test_panels.cpp)
   target_link_libraries(chaos_tests PRIVATE chaos_app_lib)
 endif()
 

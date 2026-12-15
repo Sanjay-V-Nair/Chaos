@@ -1,0 +1,92 @@
+#include "app/ui/app_controller.h"
+#include "app/ui/panels.h"
+#include "../rig/fbx_text.h"
+#include "../rig/rig_builders.h"
+#include "core/file_io.h"
+#include "core/log.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <thread>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+using namespace chaos;
+namespace fs = std::filesystem;
+
+namespace {
+
+// Draws the real panels for `frames` frames in a headless ImGui context.
+void draw_frames(Panels& panels, const AppModel& model, AppController& c, int frames) {
+  for (int i = 0; i < frames; ++i) {
+    ImGui::NewFrame();
+    panels.draw(model, c);
+    ImGui::Render();
+    // A NaN item extent aborts the app under UBSan (ImTrunc64) and corrupts the layout without it.
+    for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {
+      INFO(w->Name);
+      CHECK(std::isfinite(w->DC.CursorMaxPos.x + w->DC.CursorMaxPos.y + w->DC.IdealMaxPos.x + w->DC.IdealMaxPos.y));
+    }
+  }
+}
+
+}  // namespace
+
+TEST_CASE("panels draw a loaded rig's windows for several frames", "[panels]") {
+  const fs::path dir = fs::temp_directory_path() / "chaos_panels";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  const char* sample = std::getenv("CHAOS_PANELS_RIG");  // a real FBX to try by hand
+  fs::path rig = sample ? fs::path(sample) : dir / "hero.fbx";
+  if (!sample) {
+    const std::vector<test::FbxMesh> meshes{{0, "Skin", "body.png"}, {0, "Cap", ""}};
+    const std::string text = test::fbx_text(test::mixamo_fbx_nodes(), 1, 1, meshes);
+    REQUIRE(write_file_atomic(rig, std::span(reinterpret_cast<const std::byte*>(text.data()), text.size())).has_value());
+  }
+
+  const auto log_path = open_log_file(dir / "logs");
+  REQUIRE(log_path.has_value());
+  ImGuiContext* ctx = ImGui::CreateContext();
+  ImGuiIO& io = ImGui::GetIO();
+  io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+  io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+  io.DisplaySize = {1280, 800};
+  io.DeltaTime = 1.0f / 60;
+  io.IniFilename = nullptr;
+
+  AppModel model;
+  AppController c(model, {CHAOS_YOLOX_ONNX, CHAOS_RTMPOSE_ONNX, CHAOS_SAM3DB_DIR});
+  Panels panels("test gpu", nullptr);
+  draw_frames(panels, model, c, 3);
+  c.new_project(dir / "proj", CHAOS_DEMO_IMAGE);
+  draw_frames(panels, model, c, 3);
+  c.start_analysis();
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+  while (model.busy && std::chrono::steady_clock::now() < deadline) {
+    c.tick(0.01);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  c.tick(0);
+  REQUIRE(model.clip);
+  c.load_rig(rig);
+  INFO(model.status);
+  REQUIRE(model.rig_mesh);
+  draw_frames(panels, model, c, 5);
+  CHECK(ImGui::FindWindowByName("Materials") != nullptr);
+  ImGui::DestroyContext(ctx);
+  close_log_file();
+
+  // The event log tells the story of the load.
+  std::stringstream text;
+  text << std::ifstream(*log_path).rdbuf();
+  for (const char* event : {"action load_rig", "command exec\tset_rig", "rig mesh read in", "status: ", "job finished in"}) {
+    INFO(event);
+    CHECK(text.str().find(event) != std::string::npos);
+  }
+}
