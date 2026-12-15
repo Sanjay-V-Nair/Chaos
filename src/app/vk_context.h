@@ -50,6 +50,9 @@ class VkContext {
   VkFormat swapchain_format() const { return swapchain_.image_format; }
   std::uint32_t image_count() const { return swapchain_.image_count; }
   VkExtent2D extent() const { return swapchain_.extent; }
+  // Depth attachment of the frame's rendering pass, cleared to 1 each frame; pipelines drawn in it declare it.
+  static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
+  VkFormat depth_format() const { return kDepthFormat; }
 
   static constexpr std::uint32_t kFramesInFlight = 2;
   // The frame being recorded. Its fence has been waited on once draw_frame calls the RecordFn,
@@ -68,6 +71,7 @@ class VkContext {
   VkContext() = default;
   Result<void> create_frames();
   Result<void> create_swapchain();
+  Result<void> create_depth();
   void destroy_swapchain_views();
   Result<bool> recreate_swapchain();  // false = window minimized, frame skipped
   Result<void> record_and_submit(Frame& frame, std::uint32_t image, const RecordFn& record);
@@ -82,6 +86,9 @@ class VkContext {
   std::vector<VkImage> images_;
   std::vector<VkImageView> views_;
   std::vector<VkSemaphore> render_done_;  // one per swapchain image
+  VkImage depth_image_ = VK_NULL_HANDLE;   // swapchain-sized, recreated with it
+  VkDeviceMemory depth_memory_ = VK_NULL_HANDLE;
+  VkImageView depth_view_ = VK_NULL_HANDLE;
   std::array<Frame, kFramesInFlight> frames_{};
   std::uint32_t frame_index_ = 0;
   bool needs_recreate_ = false;

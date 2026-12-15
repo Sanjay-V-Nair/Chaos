@@ -10,6 +10,17 @@
 
 namespace chaos {
 
+std::optional<SkinnedVertices> viewport_mesh(const AppModel& model) {
+  if (!model.show_rig || !model.show_mesh || !model.rig_mesh || !model.rig || !model.rig_clip || model.rig_clip->frames() == 0)
+    return std::nullopt;
+  const Clip& clip = *model.rig_clip;
+  const std::size_t bones = clip.bone_names.size();
+  if (bones != model.rig->names.size()) return std::nullopt;
+  const std::size_t f = frame_at(clip, model.playback.time_s);
+  const auto pose = object_space(clip.parents, clip.offsets, clip.root[f], std::span(clip.rotations).subspan(f * bones, bones));
+  return skin_mesh(*model.rig_mesh, *model.rig, pose);
+}
+
 std::vector<LineVertex> viewport_lines(const AppModel& model) {
   const bool rig = model.show_rig && model.rig_clip;
   const std::optional<Clip>& shown = rig ? model.rig_clip : model.clip;

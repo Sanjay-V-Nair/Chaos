@@ -55,7 +55,7 @@ if(CHAOS_MEDIA)
 endif()
 
 if(TARGET chaos_app_lib)
-  target_sources(chaos_tests PRIVATE app/test_orbit_camera.cpp app/test_app_controller.cpp app/test_image_file.cpp)
+  target_sources(chaos_tests PRIVATE app/test_orbit_camera.cpp app/test_app_controller.cpp app/test_image_file.cpp app/test_mesh_renderer.cpp)
   target_link_libraries(chaos_tests PRIVATE chaos_app_lib)
 endif()
 

@@ -57,7 +57,7 @@ struct AppModel {
   std::optional<BoneMap> bone_map;  // automatic mapping with the session's fixes
   std::optional<Clip> rig_clip;     // clip retargeted onto the rig
   bool show_rig = false;            // viewport draws rig_clip instead of clip
-  bool show_bones = true;           // bone lines over the rig mesh
+  bool show_mesh = true;            // draw the rig mesh while show_rig
   std::optional<RigMesh> rig_mesh;  // the rig's meshes, view-only
   std::vector<MaterialView> materials;              // by RigMesh material index
   std::vector<std::optional<RgbaImage>> textures;   // decoded texture per material, nullopt = none or unreadable

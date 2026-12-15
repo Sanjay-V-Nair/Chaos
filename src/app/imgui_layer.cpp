@@ -54,6 +54,7 @@ Result<std::unique_ptr<ImGuiLayer>> ImGuiLayer::create(GLFWwindow* window, const
   info.PipelineInfoMain.PipelineRenderingCreateInfo = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
   info.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
   info.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &format;
+  info.PipelineInfoMain.PipelineRenderingCreateInfo.depthAttachmentFormat = vk.depth_format();
   info.CheckVkResultFn = check_vk;
   if (!ImGui_ImplVulkan_Init(&info)) return std::unexpected(make_error(Errc::vulkan, "ImGui Vulkan backend init failed"));
   layer->vulkan_ready_ = true;

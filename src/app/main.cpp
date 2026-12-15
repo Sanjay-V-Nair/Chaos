@@ -1,5 +1,6 @@
 #include "app/bake_cli.h"
 #include "app/imgui_layer.h"
+#include "app/mesh_renderer.h"
 #include "app/skeleton_renderer.h"
 #include "app/ui/panels.h"
 #include "app/vk_context.h"
@@ -48,6 +49,9 @@ int run_window(GLFWwindow* window, const chaos::PoseModelPaths& models) {
   ImGui::RegisterUserTexture(&video_tex);
   auto skeleton = chaos::SkeletonRenderer::create(**vk);
   if (!skeleton) return fail(skeleton.error());
+  auto mesh = chaos::MeshRenderer::create(**vk, (*vk)->swapchain_format(), (*vk)->depth_format());
+  if (!mesh) return fail(mesh.error());
+  std::uint64_t uploaded_mesh = 0;  // AppModel::mesh_version on the GPU
   const chaos::GpuInfo gpu = (*vk)->info();
   chaos::log(chaos::LogLevel::info, "GPU: " + gpu.device_name + " / " + gpu.driver_name);
 
@@ -65,11 +69,26 @@ int run_window(GLFWwindow* window, const chaos::PoseModelPaths& models) {
     panels.draw(model, controller);
     (*ui)->end_frame();  // always closes the ImGui frame, also when draw_frame skips it
     controller.tick(ImGui::GetIO().DeltaTime);
+    if (model.mesh_version != uploaded_mesh) {
+      uploaded_mesh = model.mesh_version;
+      std::vector<chaos::Vec3> colors;
+      for (const auto& m : model.materials) colors.push_back(m.color);
+      const chaos::RigMesh none;
+      const bool has = model.rig_mesh && model.materials.size() == model.rig_mesh->materials.size();
+      if (auto up = (*mesh)->upload(has ? *model.rig_mesh : none, model.textures, colors); !up)
+        chaos::log(chaos::LogLevel::error, "rig mesh upload: " + up.error().message);
+    }
     const auto lines = chaos::viewport_lines(model);
+    const auto skinned = chaos::viewport_mesh(model);
     auto drawn = (*vk)->draw_frame([&](VkCommandBuffer cmd) {
       const VkExtent2D ext = (*vk)->extent();
+      const chaos::Mat4 view_proj = panels.camera().view_proj(static_cast<float>(ext.width) / std::max(1u, ext.height));
+      if (skinned) {
+        (*mesh)->set_pose(*skinned);
+        (*mesh)->record(cmd, ext, view_proj);
+      }
       (*skeleton)->set_lines(lines);
-      (*skeleton)->record(cmd, ext, panels.camera().view_proj(static_cast<float>(ext.width) / std::max(1u, ext.height)));
+      (*skeleton)->record(cmd, ext, view_proj);
       (*ui)->record(cmd);
     });
     if (!drawn) return fail(drawn.error());

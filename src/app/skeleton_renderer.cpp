@@ -133,6 +133,11 @@ Result<void> SkeletonRenderer::create_pipeline() {
   VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
   rendering.colorAttachmentCount = 1;
   rendering.pColorAttachmentFormats = &format;
+  rendering.depthAttachmentFormat = vk_.depth_format();
+  // Depth-tested so the mesh hides the floor grid; no writes, so lines never hide each other.
+  VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+  depth.depthTestEnable = VK_TRUE;
+  depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
 
   VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
   info.pNext = &rendering;
@@ -144,6 +149,7 @@ Result<void> SkeletonRenderer::create_pipeline() {
   info.pRasterizationState = &raster;
   info.pMultisampleState = &multisample;
   info.pColorBlendState = &blend;
+  info.pDepthStencilState = &depth;
   info.pDynamicState = &dynamic;
   info.layout = layout_;
   VkResult r = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline_);

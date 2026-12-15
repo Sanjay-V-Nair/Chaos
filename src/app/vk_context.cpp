@@ -32,7 +32,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL on_validation(VkDebugUtilsMessageSeverityFlagBits
 
 void image_barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
                    VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage,
-                   VkAccessFlags2 dst_access) {
+                   VkAccessFlags2 dst_access, VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT) {
   VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
   barrier.srcStageMask = src_stage;
   barrier.srcAccessMask = src_access;
@@ -41,7 +41,7 @@ void image_barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkIma
   barrier.oldLayout = from;
   barrier.newLayout = to;
   barrier.image = image;
-  barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  barrier.subresourceRange = {aspect, 0, 1, 0, 1};
   VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
   dep.imageMemoryBarrierCount = 1;
   dep.pImageMemoryBarriers = &barrier;
@@ -177,6 +177,39 @@ Result<void> VkContext::create_swapchain() {
     if (VkResult r = vkCreateSemaphore(device(), &sem, nullptr, &s); r != VK_SUCCESS)
       return vk_fail("create semaphore", r);
   }
+  return create_depth();
+}
+
+Result<void> VkContext::create_depth() {
+  VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  info.imageType = VK_IMAGE_TYPE_2D;
+  info.format = kDepthFormat;
+  info.extent = {swapchain_.extent.width, swapchain_.extent.height, 1};
+  info.mipLevels = 1;
+  info.arrayLayers = 1;
+  info.samples = VK_SAMPLE_COUNT_1_BIT;
+  info.tiling = VK_IMAGE_TILING_OPTIMAL;
+  info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+  if (VkResult r = vkCreateImage(device(), &info, nullptr, &depth_image_); r != VK_SUCCESS) return vk_fail("create depth image", r);
+  VkMemoryRequirements req{};
+  vkGetImageMemoryRequirements(device(), depth_image_, &req);
+  VkPhysicalDeviceMemoryProperties props{};
+  vkGetPhysicalDeviceMemoryProperties(physical_device(), &props);
+  std::uint32_t type = props.memoryTypeCount;
+  for (std::uint32_t i = 0; i < props.memoryTypeCount && type == props.memoryTypeCount; ++i)
+    if ((req.memoryTypeBits & (1u << i)) && (props.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) type = i;
+  if (type == props.memoryTypeCount) return std::unexpected(make_error(Errc::vulkan, "no device-local memory for depth"));
+  VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  alloc.allocationSize = req.size;
+  alloc.memoryTypeIndex = type;
+  if (VkResult r = vkAllocateMemory(device(), &alloc, nullptr, &depth_memory_); r != VK_SUCCESS) return vk_fail("allocate depth", r);
+  if (VkResult r = vkBindImageMemory(device(), depth_image_, depth_memory_, 0); r != VK_SUCCESS) return vk_fail("bind depth", r);
+  VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  view.image = depth_image_;
+  view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+  view.format = kDepthFormat;
+  view.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+  if (VkResult r = vkCreateImageView(device(), &view, nullptr, &depth_view_); r != VK_SUCCESS) return vk_fail("create depth view", r);
   return {};
 }
 
@@ -187,6 +220,12 @@ void VkContext::destroy_swapchain_views() {
   for (auto s : render_done_)
     if (s) vkDestroySemaphore(device(), s, nullptr);
   render_done_.clear();
+  if (depth_view_) vkDestroyImageView(device(), depth_view_, nullptr);
+  if (depth_image_) vkDestroyImage(device(), depth_image_, nullptr);
+  if (depth_memory_) vkFreeMemory(device(), depth_memory_, nullptr);
+  depth_view_ = VK_NULL_HANDLE;
+  depth_image_ = VK_NULL_HANDLE;
+  depth_memory_ = VK_NULL_HANDLE;
 }
 
 Result<bool> VkContext::recreate_swapchain() {
@@ -254,6 +293,19 @@ Result<void> VkContext::record_and_submit(Frame& frame, std::uint32_t image, con
   image_barrier(cmd, images_[image], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                 VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+  image_barrier(cmd, depth_image_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                VK_IMAGE_ASPECT_DEPTH_BIT);
+
+  VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+  depth.imageView = depth_view_;
+  depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+  depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+  depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+  depth.clearValue.depthStencil = {1.0f, 0};
 
   VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
   color.imageView = views_[image];
@@ -266,6 +318,7 @@ Result<void> VkContext::record_and_submit(Frame& frame, std::uint32_t image, con
   rendering.layerCount = 1;
   rendering.colorAttachmentCount = 1;
   rendering.pColorAttachments = &color;
+  rendering.pDepthAttachment = &depth;
   vkCmdBeginRendering(cmd, &rendering);
   if (record) record(cmd);
   vkCmdEndRendering(cmd);

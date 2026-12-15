@@ -42,7 +42,7 @@ class AppController {
   void load_rig(const std::filesystem::path& fbx);  // set_rig command, then re-bake; shows the rig
   void map_bone(int canonical, std::string rig_name);  // map_bone command ("" = unmapped), then re-bake
   void set_show_rig(bool on) { model_.show_rig = on && model_.rig_clip; }
-  void set_show_bones(bool on) { model_.show_bones = on; }
+  void set_show_mesh(bool on) { model_.show_mesh = on; }
   void set_material_texture(std::string material, std::string path);  // command ("" = no texture), then materials refresh
   void set_material_color(std::string material, Vec3 rgb);            // command, then materials refresh
   void undo();

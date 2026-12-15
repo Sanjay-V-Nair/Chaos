@@ -55,5 +55,7 @@ class Panels {
 
 // Lines for the current playback frame of model.clip, plus the ground grid.
 std::vector<LineVertex> viewport_lines(const AppModel& model);
+// The rig mesh skinned to the current playback frame of model.rig_clip; nullopt when the mesh is not shown.
+std::optional<SkinnedVertices> viewport_mesh(const AppModel& model);
 
 }  // namespace chaos
