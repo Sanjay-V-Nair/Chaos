@@ -27,6 +27,13 @@ struct SubjectBox {
   std::array<float, 4> box;
 };
 
+// The user's change to one FBX material, for the viewport preview only.
+struct MaterialOverride {
+  std::string material;
+  std::optional<std::string> texture;  // image path; "" = no texture
+  std::optional<Vec3> color;           // base colour, each 0..1
+};
+
 struct SessionModel {
   float subject_height_m = 1.75f;
   std::optional<SubjectChoice> subject;
@@ -36,6 +43,7 @@ struct SessionModel {
   float hold_deg = kHoldDeg;              // 0..kMaxHoldDeg; 0 turns holding still bones off
   std::string rig_path;                   // the user's FBX rig; empty = none
   std::vector<BoneFix> bone_fixes;        // corrections to the automatic bone map, one per canonical bone
+  std::vector<MaterialOverride> material_overrides;  // one per material, of the session's rig
 };
 
 // "set_subject_height", params e.g. "1.82"
@@ -50,10 +58,15 @@ std::unique_ptr<Command> make_set_contact(SessionModel& m, ContactOverride o);
 std::unique_ptr<Command> make_set_full_body(SessionModel& m, bool on);
 // "set_hold_deg", params e.g. "6"; 0..kMaxHoldDeg
 std::unique_ptr<Command> make_set_hold_deg(SessionModel& m, float deg);
-// "set_rig", params: the FBX path (may hold spaces; empty clears). Clears the bone fixes, which belong to a rig.
+// "set_rig", params: the FBX path (may hold spaces; empty clears). Clears the bone fixes and material overrides,
+// which belong to a rig.
 std::unique_ptr<Command> make_set_rig(SessionModel& m, std::string path);
 // "map_bone", params "<canonical bone name> <rig bone name, may hold spaces | ->"; replaces a fix for the same bone
 std::unique_ptr<Command> make_map_bone(SessionModel& m, BoneFix fix);
+// "set_material_texture", params "<material>\t<image path | ->" (both may hold spaces); "" path = no texture
+std::unique_ptr<Command> make_set_material_texture(SessionModel& m, std::string material, std::string path);
+// "set_material_color", params "<material>\t<r> <g> <b>", each 0..1
+std::unique_ptr<Command> make_set_material_color(SessionModel& m, std::string material, Vec3 rgb);
 // "add_subject_box", params "<frame> <x1> <y1> <x2> <y2>"; replaces a box on the same frame
 std::unique_ptr<Command> make_add_subject_box(SessionModel& m, SubjectBox b);
 // "clear_subject_boxes", no params

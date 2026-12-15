@@ -107,18 +107,63 @@ class SetRig : public Command {
   Result<void> apply() override {
     old_path_ = std::exchange(m_.rig_path, new_);
     old_fixes_ = std::exchange(m_.bone_fixes, {});
+    old_materials_ = std::exchange(m_.material_overrides, {});
     return {};
   }
   void revert() override {
     m_.rig_path = old_path_;
     m_.bone_fixes = old_fixes_;
+    m_.material_overrides = old_materials_;
   }
 
  private:
   SessionModel& m_;
   std::string new_, old_path_;
   std::vector<BoneFix> old_fixes_;
+  std::vector<MaterialOverride> old_materials_;
 };
+
+// Texture or colour override of one material; both share the material's single entry.
+class SetMaterial : public Command {
+ public:
+  SetMaterial(SessionModel& m, std::string material, std::optional<std::string> texture, std::optional<Vec3> color)
+      : m_(m), material_(std::move(material)), texture_(std::move(texture)), color_(color) {}
+  std::string_view name() const override { return texture_ ? "set_material_texture" : "set_material_color"; }
+  std::string params() const override {
+    if (texture_) return material_ + "\t" + (texture_->empty() ? "-" : *texture_);
+    std::string out = material_ + "\t";
+    for (int i = 0; i < 3; ++i) {
+      char buf[32];
+      auto [p, ec] = std::to_chars(buf, buf + sizeof buf, i == 0 ? color_->x : i == 1 ? color_->y : color_->z);
+      out += std::string(buf, p) + (i < 2 ? " " : "");
+    }
+    return out;
+  }
+  Result<void> apply() override {
+    old_ = m_.material_overrides;
+    auto it = std::find_if(m_.material_overrides.begin(), m_.material_overrides.end(),
+                           [&](const MaterialOverride& o) { return o.material == material_; });
+    if (it == m_.material_overrides.end()) it = m_.material_overrides.insert(it, MaterialOverride{material_, {}, {}});
+    if (texture_) it->texture = texture_;
+    if (color_) it->color = color_;
+    return {};
+  }
+  void revert() override { m_.material_overrides = old_; }
+
+ private:
+  SessionModel& m_;
+  std::string material_;
+  std::optional<std::string> texture_;
+  std::optional<Vec3> color_;
+  std::vector<MaterialOverride> old_;
+};
+
+// "<material>\t<rest>" with both parts non-empty.
+std::optional<std::pair<std::string_view, std::string_view>> split_material(std::string_view params) {
+  const auto tab = params.find('\t');
+  if (tab == std::string_view::npos || tab == 0 || tab + 1 == params.size()) return std::nullopt;
+  return std::pair{params.substr(0, tab), params.substr(tab + 1)};
+}
 
 class MapBone : public Command {
  public:
@@ -147,6 +192,12 @@ class MapBone : public Command {
 
 std::unique_ptr<Command> make_set_rig(SessionModel& m, std::string path) { return std::make_unique<SetRig>(m, std::move(path)); }
 std::unique_ptr<Command> make_map_bone(SessionModel& m, BoneFix fix) { return std::make_unique<MapBone>(m, std::move(fix)); }
+std::unique_ptr<Command> make_set_material_texture(SessionModel& m, std::string material, std::string path) {
+  return std::make_unique<SetMaterial>(m, std::move(material), std::move(path), std::nullopt);
+}
+std::unique_ptr<Command> make_set_material_color(SessionModel& m, std::string material, Vec3 rgb) {
+  return std::make_unique<SetMaterial>(m, std::move(material), std::nullopt, rgb);
+}
 
 class SetFullBody : public Command {
  public:
@@ -268,6 +319,24 @@ CommandRegistry make_session_registry(SessionModel& m) {
     if (bone == kBoneNames.end()) return bad("map_bone", params);
     const std::string_view rig = params.substr(space + 1);
     return make_map_bone(m, {static_cast<int>(bone - kBoneNames.begin()), rig == "-" ? std::string() : std::string(rig)});
+  });
+  reg.add("set_material_texture", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
+    const auto parts = split_material(params);
+    if (!parts) return bad("set_material_texture", params);
+    return make_set_material_texture(m, std::string(parts->first), parts->second == "-" ? std::string() : std::string(parts->second));
+  });
+  reg.add("set_material_color", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
+    const auto parts = split_material(params);
+    if (!parts) return bad("set_material_color", params);
+    std::array<float, 3> c{};
+    std::string_view rest = parts->second;
+    for (std::size_t i = 0; i < 3; ++i) {
+      const auto space = rest.find(' ');
+      if ((i < 2) != (space != std::string_view::npos)) return bad("set_material_color", params);
+      if (!parse_whole(rest.substr(0, space), c[i]) || !(c[i] >= 0 && c[i] <= 1)) return bad("set_material_color", params);
+      rest = i < 2 ? rest.substr(space + 1) : std::string_view();
+    }
+    return make_set_material_color(m, std::string(parts->first), {c[0], c[1], c[2]});
   });
   reg.add("set_subject_height", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
     float v = 0;

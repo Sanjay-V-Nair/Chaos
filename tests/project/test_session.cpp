@@ -160,3 +160,43 @@ TEST_CASE("set_rig and map_bone round-trip through the command log", "[session]"
   CHECK(m.bone_fixes.size() == 2);
   for (const char* p : {"Tail x", "", "LeftHand"}) CHECK(reg.make("map_bone", p).error().code == chaos::Errc::invalid_argument);
 }
+
+TEST_CASE("material texture and colour overrides round-trip through the command log", "[session]") {
+  chaos::SessionModel m;
+  chaos::CommandStack stack;
+  REQUIRE(stack.execute(chaos::make_set_rig(m, "/r/hero.fbx")).has_value());
+  REQUIRE(stack.execute(chaos::make_set_material_texture(m, "Skin Mat", "/r/Textures/a b.png")).has_value());
+  CHECK(stack.log().back() == "exec\tset_material_texture\tSkin Mat\t/r/Textures/a b.png");
+  REQUIRE(stack.execute(chaos::make_set_material_color(m, "Skin Mat", {0.5f, 0.25f, 1})).has_value());
+  CHECK(stack.log().back() == "exec\tset_material_color\tSkin Mat\t0.5 0.25 1");
+  REQUIRE(stack.execute(chaos::make_set_material_texture(m, "Cap", "")).has_value());
+  CHECK(stack.log().back() == "exec\tset_material_texture\tCap\t-");
+  REQUIRE(m.material_overrides.size() == 2);  // texture and colour of one material share one entry
+  CHECK(m.material_overrides[0].texture == "/r/Textures/a b.png");
+  CHECK(m.material_overrides[0].color.has_value());
+  CHECK(m.material_overrides[1].texture == "");
+
+  chaos::SessionModel fresh;
+  auto reg = chaos::make_session_registry(fresh);
+  chaos::CommandStack replayed;
+  REQUIRE(chaos::CommandStack::replay(stack.log(), reg, replayed).has_value());
+  REQUIRE(fresh.material_overrides.size() == 2);
+  CHECK(fresh.material_overrides[0].material == "Skin Mat");
+  CHECK(fresh.material_overrides[0].color->y == 0.25f);
+  CHECK(fresh.material_overrides[1].texture == "");
+
+  REQUIRE(stack.undo().has_value());
+  CHECK(m.material_overrides.size() == 1);
+  REQUIRE(stack.undo().has_value());
+  CHECK_FALSE(m.material_overrides[0].color.has_value());
+
+  REQUIRE(stack.execute(chaos::make_set_rig(m, "/r/other.fbx")).has_value());
+  CHECK(m.material_overrides.empty());  // overrides belong to the old rig
+  REQUIRE(stack.undo().has_value());
+  CHECK(m.material_overrides.size() == 1);
+
+  for (const char* p : {"Skin", "Skin\t", "\t/a.png"})
+    CHECK(reg.make("set_material_texture", p).error().code == chaos::Errc::invalid_argument);
+  for (const char* p : {"Skin\t1 1", "Skin\t1 1 2", "Skin\t-0.1 0 0", "Skin 1 1 1"})
+    CHECK(reg.make("set_material_color", p).error().code == chaos::Errc::invalid_argument);
+}
