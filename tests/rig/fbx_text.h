@@ -22,8 +22,17 @@ struct FbxNode {
   Vec3 r{};          // local rotation, Euler XYZ degrees
 };
 
+// One triangle (0,0,0), (10,0,0), (0,10,0) in file units under the scene root, normals +Z, UVs (0,0) (1,0) (0,1),
+// one material with a diffuse texture, skinned with weight 1 to node `bone` (−1: no skin).
+struct FbxMesh {
+  int bone = 0;
+  std::string material = "Skin";
+  std::string texture;  // texture file name as stored; "" = no texture
+};
+
 // up_axis 1 = Y up, 2 = Z up; unit_cm = centimetres per file unit (FBX UnitScaleFactor).
-inline std::string fbx_text(std::span<const FbxNode> nodes, int up_axis = 1, double unit_cm = 1) {
+inline std::string fbx_text(std::span<const FbxNode> nodes, int up_axis = 1, double unit_cm = 1,
+                            std::span<const FbxMesh> meshes = {}) {
   const auto v3 = [](Vec3 v) {
     char b[96];
     std::snprintf(b, sizeof b, "%g,%g,%g", static_cast<double>(v.x), static_cast<double>(v.y), static_cast<double>(v.z));
@@ -50,7 +59,46 @@ inline std::string fbx_text(std::span<const FbxNode> nodes, int up_axis = 1, dou
     s += "\t\t\tP: \"Lcl Rotation\", \"Lcl Rotation\", \"\", \"A\"," + v3(n.r) + "\n";
     s += "\t\t\tP: \"Lcl Scaling\", \"Lcl Scaling\", \"\", \"A\"," + v3(n.scale) + "\n\t\t}\n\t}\n";
   }
+  for (std::size_t m = 0; m < meshes.size(); ++m) {
+    const std::string id = std::to_string(3000 + 10 * m);
+    const auto at = [&](int k) { return std::to_string(3000 + 10 * m + static_cast<std::size_t>(k)); };
+    s += "\tGeometry: " + id + ", \"Geometry::Tri\", \"Mesh\" {\n\t\tVertices: *9 {\n\t\t\ta: 0,0,0,10,0,0,0,10,0\n\t\t}\n";
+    s += "\t\tPolygonVertexIndex: *3 {\n\t\t\ta: 0,1,-3\n\t\t}\n\t\tGeometryVersion: 124\n";
+    s += "\t\tLayerElementNormal: 0 {\n\t\t\tVersion: 101\n\t\t\tName: \"\"\n\t\t\tMappingInformationType: \"ByPolygonVertex\"\n"
+         "\t\t\tReferenceInformationType: \"Direct\"\n\t\t\tNormals: *9 {\n\t\t\t\ta: 0,0,1,0,0,1,0,0,1\n\t\t\t}\n\t\t}\n";
+    s += "\t\tLayerElementUV: 0 {\n\t\t\tVersion: 101\n\t\t\tName: \"map1\"\n\t\t\tMappingInformationType: \"ByPolygonVertex\"\n"
+         "\t\t\tReferenceInformationType: \"Direct\"\n\t\t\tUV: *6 {\n\t\t\t\ta: 0,0,1,0,0,1\n\t\t\t}\n\t\t}\n";
+    s += "\t\tLayerElementMaterial: 0 {\n\t\t\tVersion: 101\n\t\t\tName: \"\"\n\t\t\tMappingInformationType: \"AllSame\"\n"
+         "\t\t\tReferenceInformationType: \"IndexToDirect\"\n\t\t\tMaterials: *1 {\n\t\t\t\ta: 0\n\t\t\t}\n\t\t}\n";
+    s += "\t\tLayer: 0 {\n\t\t\tVersion: 100\n";
+    for (const char* t : {"LayerElementNormal", "LayerElementUV", "LayerElementMaterial"})
+      s += std::string("\t\t\tLayerElement:  {\n\t\t\t\tType: \"") + t + "\"\n\t\t\t\tTypedIndex: 0\n\t\t\t}\n";
+    s += "\t\t}\n\t}\n";
+    s += "\tModel: " + at(1) + ", \"Model::TriMesh\", \"Mesh\" {\n\t\tVersion: 232\n\t}\n";
+    s += "\tMaterial: " + at(2) + ", \"Material::" + meshes[m].material + "\", \"\" {\n\t\tVersion: 102\n\t\tShadingModel: \"phong\"\n"
+         "\t\tProperties70:  {\n\t\t\tP: \"DiffuseColor\", \"Color\", \"\", \"A\",0.8,0.6,0.4\n\t\t}\n\t}\n";
+    if (!meshes[m].texture.empty())
+      s += "\tTexture: " + at(3) + ", \"Texture::tex\", \"\" {\n\t\tType: \"TextureVideoClip\"\n\t\tVersion: 202\n\t\tFileName: \"" +
+           meshes[m].texture + "\"\n\t\tRelativeFilename: \"" + meshes[m].texture + "\"\n\t}\n";
+    if (meshes[m].bone >= 0) {
+      Vec3 w{};  // bone world position, file units (bones here carry translation only)
+      for (int b = meshes[m].bone; b >= 0; b = nodes[static_cast<std::size_t>(b)].parent) w = w + nodes[static_cast<std::size_t>(b)].t;
+      s += "\tDeformer: " + at(4) + ", \"Deformer::Skin\", \"Skin\" {\n\t\tVersion: 101\n\t}\n";
+      s += "\tDeformer: " + at(5) + ", \"SubDeformer::Cluster\", \"Cluster\" {\n\t\tVersion: 100\n"
+           "\t\tIndexes: *3 {\n\t\t\ta: 0,1,2\n\t\t}\n\t\tWeights: *3 {\n\t\t\ta: 1,1,1\n\t\t}\n"
+           "\t\tTransform: *16 {\n\t\t\ta: 1,0,0,0,0,1,0,0,0,0,1,0," + v3(Vec3{} - w) + ",1\n\t\t}\n"
+           "\t\tTransformLink: *16 {\n\t\t\ta: 1,0,0,0,0,1,0,0,0,0,1,0," + v3(w) + ",1\n\t\t}\n\t}\n";
+    }
+  }
   s += "}\nConnections:  {\n";
+  for (std::size_t m = 0; m < meshes.size(); ++m) {
+    const auto at = [&](int k) { return std::to_string(3000 + 10 * m + static_cast<std::size_t>(k)); };
+    s += "\tC: \"OO\"," + at(1) + ",0\n\tC: \"OO\"," + at(0) + "," + at(1) + "\n\tC: \"OO\"," + at(2) + "," + at(1) + "\n";
+    if (!meshes[m].texture.empty()) s += "\tC: \"OP\"," + at(3) + "," + at(2) + ", \"DiffuseColor\"\n";
+    if (meshes[m].bone >= 0)
+      s += "\tC: \"OO\"," + at(4) + "," + at(0) + "\n\tC: \"OO\"," + at(5) + "," + at(4) + "\n\tC: \"OO\"," +
+           std::to_string(2000 + meshes[m].bone) + "," + at(5) + "\n";
+  }
   for (std::size_t i = 0; i < nodes.size(); ++i) {
     s += "\tC: \"OO\"," + std::to_string(2000 + i) + "," + (nodes[i].parent < 0 ? "0" : std::to_string(2000 + nodes[i].parent)) + "\n";
     s += "\tC: \"OO\"," + std::to_string(1000 + i) + "," + std::to_string(2000 + i) + "\n";
@@ -59,8 +107,9 @@ inline std::string fbx_text(std::span<const FbxNode> nodes, int up_axis = 1, dou
   return s;
 }
 
-inline std::vector<std::byte> fbx_bytes(std::span<const FbxNode> nodes, int up_axis = 1, double unit_cm = 1) {
-  const std::string s = fbx_text(nodes, up_axis, unit_cm);
+inline std::vector<std::byte> fbx_bytes(std::span<const FbxNode> nodes, int up_axis = 1, double unit_cm = 1,
+                                        std::span<const FbxMesh> meshes = {}) {
+  const std::string s = fbx_text(nodes, up_axis, unit_cm, meshes);
   const auto* p = reinterpret_cast<const std::byte*>(s.data());
   return {p, p + s.size()};
 }
