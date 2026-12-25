@@ -421,3 +421,30 @@ TEST_CASE("closing during a refined bake joins cleanly") {
   b.c.set_refine(true);
   CHECK(b.model.busy);
 }
+
+TEST_CASE("auto-tune is one undoable step, and none when the value is already best") {
+  RefineBench b("chaos_ctrl_tune", 1);
+  b.c.set_hold_deg(20);  // freezes the walk
+  const auto log_size = b.model.project->commands().log().size();
+  b.c.auto_tune();
+  CHECK(b.model.busy);
+  tick_until_idle(b.model, b.c);
+  const float best = b.model.project->session().hold_deg;
+  INFO(b.model.status);
+  CHECK(best < 20);
+  CHECK(b.model.status.starts_with("auto-tune: Hold still set to "));
+  CHECK(b.model.project->commands().log().size() == log_size + 1);
+  CHECK_FALSE(b.model.clip_stale);
+  b.c.auto_tune();
+  tick_until_idle(b.model, b.c);
+  CHECK(b.model.status == "auto-tune: Hold still is already best");
+  CHECK(b.model.project->commands().log().size() == log_size + 1);
+  b.c.undo();
+  CHECK(b.model.project->session().hold_deg == 20);
+  b.c.auto_tune();
+  b.c.cancel_analysis();
+  tick_until_idle(b.model, b.c);
+  CHECK(b.model.status == "auto-tune cancelled");
+  CHECK(b.model.project->session().hold_deg == 20);
+  CHECK_FALSE(b.model.clip_stale);
+}

@@ -54,6 +54,9 @@ Result<SolvedClip> solve_clip(std::span<const double> times, std::span<const std
                               std::span<const int> cuts, const SolveSettings& settings);
 SolveMetrics measure(const SolvedClip& clip);
 
+// Median 2D distance of the seen joints from the posed ones, % of the box side; views are per frame. 0 when none are seen.
+float median_error_pct(const BodyAnim& anim, const Camera& cam, std::span<const FrameView> views);
+
 // What refining may not make worse, over one shot.
 struct ShotQuality {
   float err_pct;  // median 2D error over the seen joints, % of the box side

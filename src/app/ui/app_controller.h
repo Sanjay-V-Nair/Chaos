@@ -43,6 +43,7 @@ class AppController {
   void set_hold_deg(float deg);           // command, then re-bake
   void set_contact(ContactOverride o);    // command, then re-bake
   void set_refine(bool on);               // command, then re-bake
+  void auto_tune();                       // worker: tries Hold still values; a better one becomes one command
   void bake_again();                      // the bake the session needs, after a cancelled one
   void load_rig(const std::filesystem::path& fbx);  // set_rig command, then re-bake; shows the rig
   void map_bone(int canonical, std::string rig_name);  // map_bone command ("" = unmapped), then re-bake
@@ -84,6 +85,7 @@ class AppController {
   void rebake_rig();  // session rig → model.rig, bone_map, rig_clip (cleared without a rig)
   void load_rig_mesh();     // model.rig → rig_mesh and texture_candidates, when the rig file changed
   void refresh_materials();  // session overrides + texture search → materials, textures
+  void apply_tune(const Result<float>& best_hold);
   void apply_analysis(Result<DetectionCache> result);
   // Runs on the worker; the step it returns runs on the main thread, in tick().
   using Work = std::function<std::function<void()>()>;

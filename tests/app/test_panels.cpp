@@ -115,5 +115,12 @@ TEST_CASE("panels draw the score strips", "[panels]") {
   REQUIRE(model.scores);
   CHECK(model.scores->rig.size() == model.clip->frames());
   draw_frames(panels, model, c, 3);
+  c.set_refine(true);
+  REQUIRE(model.busy);
+  draw_frames(panels, model, c, 3);  // progress, Cancel, export disabled
+  c.cancel_analysis();
+  while (model.busy) c.tick(0);
+  REQUIRE(model.clip_stale);
+  draw_frames(panels, model, c, 3);  // Bake again
   ImGui::DestroyContext(ctx);
 }

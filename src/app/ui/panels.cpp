@@ -162,6 +162,10 @@ void Panels::subject_panel(const AppModel& model, AppController& controller) {
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("Bones that only sway less than this are held still.\nWider for poorly seen bones. 0 = off.");
     if (ImGui::IsItemDeactivatedAfterEdit()) controller.set_hold_deg(hold_deg_);
+    ImGui::BeginDisabled(model.busy);
+    if (ImGui::Button("Auto-tune")) controller.auto_tune();
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Tries several Hold still values and keeps the best.");
     bool refine = model.project->session().refine;
     if (ImGui::Checkbox("Refine", &refine)) controller.set_refine(refine);
     ImGui::SetItemTooltip("Moves the pose onto the body seen in the video.\nKept only where the match improves.");

@@ -111,6 +111,18 @@ void hold_still_bones(BodyAnim& a, float hold_deg) {
   }
 }
 
+float median_error_pct(const BodyAnim& anim, const Camera& cam, std::span<const FrameView> views) {
+  std::vector<float> all;
+  for (size_t f = 0; f < anim.local.size(); ++f) {
+    const auto e = joint_errors_pct(forward_kinematics(anim.skel, anim.root[f], anim.local[f]), cam, views[f]);
+    all.insert(all.end(), e.begin(), e.end());
+  }
+  if (all.empty()) return 0;
+  const auto mid = all.begin() + static_cast<std::ptrdiff_t>(all.size() / 2);
+  std::nth_element(all.begin(), mid, all.end());
+  return *mid;
+}
+
 namespace {
 
 constexpr float kJitterRise = 0.10f, kJitterFloorDeg = 0.1f, kSkateRiseM = 0.002f;
@@ -124,18 +136,6 @@ BodyAnim shot_of(const BodyAnim& a, FrameRange r) {
   s.local.assign(a.local.begin() + from, a.local.begin() + to);
   s.confidence.assign(a.confidence.begin() + from, a.confidence.begin() + to);
   return s;
-}
-
-float median_error_pct(const BodyAnim& shot, const Camera& cam, std::span<const FrameView> views) {
-  std::vector<float> all;
-  for (size_t f = 0; f < shot.local.size(); ++f) {
-    const auto e = joint_errors_pct(forward_kinematics(shot.skel, shot.root[f], shot.local[f]), cam, views[f]);
-    all.insert(all.end(), e.begin(), e.end());
-  }
-  if (all.empty()) return 0;
-  const auto mid = all.begin() + static_cast<std::ptrdiff_t>(all.size() / 2);
-  std::nth_element(all.begin(), mid, all.end());
-  return *mid;
 }
 
 ShotQuality quality(const BodyAnim& shot, const Contacts& contacts, const Camera& cam, std::span<const FrameView> views) {

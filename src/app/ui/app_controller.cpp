@@ -6,12 +6,14 @@
 
 #include "core/file_io.h"
 #include "project/session.h"
+#include "project/tune.h"
 #include "rig/fbx_import.h"
 #include "rig/retarget.h"
 #include "rig/texture_find.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
 namespace chaos {
@@ -235,6 +237,35 @@ void AppController::rebake() {
   }
   if (inputs.refine) return start_refined_bake();
   apply_bake(guarded([&] { return bake_session(*model_.project->detections(), inputs); }), inputs);
+}
+
+void AppController::auto_tune() {
+  action("auto_tune");
+  if (!model_.project || !model_.project->detections()) {
+    model_.status = "analyse the video first";
+    return;
+  }
+  start_work("auto-tuning...", [this, cache = *model_.project->detections(),
+                                inputs = solve_inputs(model_.project->session())]() -> std::function<void()> {
+    auto best = guarded([&] { return tune_hold(cache, inputs, {&model_.progress.cancel, &model_.progress.fraction}); });
+    return [this, best = std::move(best)] { apply_tune(best); };
+  });
+}
+
+void AppController::apply_tune(const Result<float>& best) {
+  if (!best && best.error().code == Errc::cancelled) {
+    model_.status = "auto-tune cancelled";
+    return;
+  }
+  if (!best) return report(best.error());
+  if (*best == model_.project->session().hold_deg) {
+    model_.status = "auto-tune: Hold still is already best";
+    return;
+  }
+  char text[64];
+  std::snprintf(text, sizeof text, "auto-tune: Hold still set to %g", static_cast<double>(*best));
+  after_command(model_.project->commands().execute(make_set_hold_deg(model_.project->session(), *best)));
+  say_after_bake(text);
 }
 
 void AppController::bake_again() {

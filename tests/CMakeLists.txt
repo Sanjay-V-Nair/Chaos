@@ -48,6 +48,7 @@ if(CHAOS_MEDIA)
     project/test_project.cpp
     project/test_analyze.cpp
     project/test_score_session.cpp
+    project/test_tune.cpp
     pose2d/test_pose_estimator.cpp
     body3d/test_gguf.cpp
     body3d/test_body_estimator.cpp)
