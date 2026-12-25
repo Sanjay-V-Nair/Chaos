@@ -105,10 +105,27 @@ void Panels::dockspace() {
   ImGui::DockSpaceOverViewport(id, vp, ImGuiDockNodeFlags_PassthruCentralNode);
 }
 
+void Panels::path_field(const char* label, std::array<char, 1024>& path, PathKind kind, const char* hint) {
+  const std::string id = std::string("##") + label, button = "..." + id;
+  const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+  const float button_w = ImGui::CalcTextSize("...").x + 2 * ImGui::GetStyle().FramePadding.x;
+  ImGui::SetNextItemWidth(ImGui::CalcItemWidth() - button_w - gap);
+  ImGui::InputTextWithHint(id.c_str(), hint, path.data(), path.size());
+  ImGui::SameLine(0, gap);
+  if (ImGui::Button(button.c_str())) {
+    const auto picked = pick_(kind, path.data());
+    log(LogLevel::debug, std::string("action browse ") + label + ": " + picked.value_or("cancelled"));
+    if (picked && picked->size() < path.size()) std::snprintf(path.data(), path.size(), "%s", picked->c_str());
+  }
+  ImGui::SetItemTooltip("Choose in Finder");
+  ImGui::SameLine(0, gap);
+  ImGui::TextUnformatted(label);
+}
+
 void Panels::project_panel(const AppModel& model, AppController& controller) {
   ImGui::Begin("Project");
-  ImGui::InputText("Folder", project_dir_.data(), project_dir_.size());
-  ImGui::InputText("Video", video_path_.data(), video_path_.size());
+  path_field("Folder", project_dir_, PathKind::folder);
+  path_field("Video", video_path_, PathKind::video);
   if (ImGui::Button("New")) controller.new_project(project_dir_.data(), video_path_.data());
   ImGui::SameLine();
   if (ImGui::Button("Open")) controller.open_project(project_dir_.data());
@@ -357,8 +374,8 @@ void Panels::contacts_panel(const AppModel& model, AppController& controller) {
 
 void Panels::rig_panel(const AppModel& model, AppController& controller) {
   ImGui::Begin("Rig");
-  ImGui::InputText("FBX", rig_path_.data(), rig_path_.size());
-  ImGui::BeginDisabled(!model.clip || !model.project || model.clip_stale);
+  path_field("FBX", rig_path_, PathKind::rig);
+  ImGui::BeginDisabled(!model.clip || !model.project);
   if (ImGui::Button("Load rig")) controller.load_rig(rig_path_.data());
   ImGui::EndDisabled();
   if (!model.rig || !model.bone_map) {
@@ -473,8 +490,9 @@ void Panels::material_picker(const AppModel& model, AppController& controller, s
     ImGui::SetItemTooltip("%s", p.c_str());
   }
   ImGui::Separator();
-  ImGui::SetNextItemWidth(260);
-  ImGui::InputTextWithHint("##path", "other image file path", texture_path_.data(), texture_path_.size());
+  ImGui::PushItemWidth(260);
+  path_field("Other", texture_path_, PathKind::image, "other image file path");
+  ImGui::PopItemWidth();
   ImGui::SameLine();
   ImGui::BeginDisabled(texture_path_[0] == 0);
   if (ImGui::Button("Use")) {
@@ -489,11 +507,11 @@ void Panels::material_picker(const AppModel& model, AppController& controller, s
 void Panels::export_panel(const AppModel& model, AppController& controller) {
   ImGui::Begin("Export");
   ImGui::InputText("Name", export_name_.data(), export_name_.size());
-  ImGui::BeginDisabled(!model.clip || !model.project);
+  ImGui::BeginDisabled(!model.clip || !model.project || model.clip_stale);
   if (ImGui::Button("Export .chaos")) controller.export_clip(export_name_.data());
   ImGui::EndDisabled();
   ImGui::Separator();
-  ImGui::InputText("File", chaos_path_.data(), chaos_path_.size());
+  path_field("File", chaos_path_, PathKind::clip);
   if (ImGui::Button("Open .chaos")) controller.open_chaos(chaos_path_.data());
   ImGui::End();
 }

@@ -88,6 +88,11 @@ Release build, on copies of the owner's projects with `Main_Rig.fbx`. Repeat bak
   tests, and variants cut, panned and lengthened from the cached analysis of test.mp4).
 - Ceres and Eigen are built with the app (about 100 s once) and optimised even in the debug build.
 
+## File dialogs (2026-12-25)
+
+Every path field (project folder, video, rig FBX, texture, `.chaos` file) has a "..." button that opens the macOS open
+dialog, limited to matching files (`src/app/file_dialog.mm`). It only fills the field; the panel's own button still acts.
+
 ## Evaluation results (latest)
 
 | Clip | Result | Notes |

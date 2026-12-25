@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/file_dialog.h"
 #include "app/orbit_camera.h"
 #include "app/skeleton_renderer.h"
 #include "app/ui/app_controller.h"
@@ -9,6 +10,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -18,8 +20,11 @@ namespace chaos {
 // Owns only view state (text fields, camera).
 class Panels {
  public:
+  using PathPicker = std::function<std::optional<std::string>(PathKind, const std::string& start)>;
   // video_tex: a registered ImGui user texture of VideoStill::kMaxSide² RGBA, or nullptr (no video view).
-  Panels(std::string gpu_label, ImTextureData* video_tex) : gpu_label_(std::move(gpu_label)), video_tex_(video_tex) {}
+  // pick: the dialog behind the "..." buttons.
+  Panels(std::string gpu_label, ImTextureData* video_tex, PathPicker pick = pick_path)
+      : gpu_label_(std::move(gpu_label)), video_tex_(video_tex), pick_(std::move(pick)) {}
 
   void draw(const AppModel& model, AppController& controller);
   const OrbitCamera& camera() const { return camera_; }
@@ -40,8 +45,12 @@ class Panels {
   void status_bar(const AppModel& model);
   void camera_input();
 
+  // A typed path with a "..." button that fills it from the native dialog.
+  void path_field(const char* label, std::array<char, 1024>& path, PathKind kind, const char* hint = "");
+
   std::string gpu_label_;
   ImTextureData* video_tex_ = nullptr;
+  PathPicker pick_;
   std::uint64_t uploaded_still_ = 0;  // VideoStill::id now in video_tex_
   std::uint32_t video_frame_ = 0;     // source frame shown in the video view
   bool dragging_ = false;

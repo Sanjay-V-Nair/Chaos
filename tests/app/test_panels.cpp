@@ -127,3 +127,57 @@ TEST_CASE("panels draw the score strips", "[panels]") {
   CHECK(bar->DC.CursorMaxPos.y <= bar->Pos.y + bar->Size.y);  // the text is not cut off
   ImGui::DestroyContext(ctx);
 }
+
+TEST_CASE("the ... buttons fill the path fields from the file dialog", "[panels]") {
+  const fs::path dir = fs::temp_directory_path() / "chaos_panels_pick";
+  test::make_synthetic_project(dir, CHAOS_DEMO_IMAGE, test::synthetic_cache(0.5));
+  const fs::path rig = fs::temp_directory_path() / "chaos_panels_pick.fbx";
+  const std::string text = test::fbx_text(test::mixamo_fbx_nodes());
+  REQUIRE(write_file_atomic(rig, std::span(reinterpret_cast<const std::byte*>(text.data()), text.size())).has_value());
+  ImGuiContext* ctx = ImGui::CreateContext();
+  ImGuiIO& io = ImGui::GetIO();
+  io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+  io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+  io.DisplaySize = {1280, 800};
+  io.DeltaTime = 1.0f / 60;
+  io.IniFilename = nullptr;
+  AppModel model;
+  AppController c(model, {CHAOS_YOLOX_ONNX, CHAOS_RTMPOSE_ONNX, CHAOS_SAM3DB_DIR});
+  std::optional<std::string> answer;
+  std::vector<std::pair<PathKind, std::string>> asked;
+  Panels panels("test gpu", nullptr, [&](PathKind kind, const std::string& start) {
+    asked.emplace_back(kind, start);
+    return answer;
+  });
+  draw_frames(panels, model, c, 3);
+  const auto press = [&](const char* window, const char* item) {
+    INFO(window << " / " << item);
+    ImGuiWindow* w = ImGui::FindWindowByName(window);
+    REQUIRE(w);
+    ImGui::ActivateItemByID(w->GetID(item));
+    draw_frames(panels, model, c, 3);
+  };
+  answer = dir.string();
+  press("Project", "...##Folder");
+  answer.reset();
+  press("Project", "...##Folder");  // cancelled: the field keeps its path, and the dialog starts there
+  REQUIRE(asked.size() == 2);
+  CHECK(asked[0] == std::pair{PathKind::folder, std::string()});
+  CHECK(asked[1] == std::pair{PathKind::folder, dir.string()});
+  press("Project", "Open");
+  REQUIRE(model.project);
+  REQUIRE(model.clip);
+  press("Project", "...##Video");
+  CHECK(asked.back().first == PathKind::video);
+
+  c.set_refine(true);
+  c.cancel_analysis();
+  while (model.busy) c.tick(0);
+  REQUIRE(model.clip_stale);  // stops an export, not a rig
+  answer = rig.string();
+  press("Rig", "...##FBX");
+  CHECK(asked.back().first == PathKind::rig);
+  press("Rig", "Load rig");
+  CHECK(model.rig);
+  ImGui::DestroyContext(ctx);
+}
