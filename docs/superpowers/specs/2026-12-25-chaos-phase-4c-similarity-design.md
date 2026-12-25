@@ -121,7 +121,7 @@ ankles 1 cm, 30 iterations at most. A shot longer than 300 frames is solved in p
 blended, to bound memory (the trial peaked at about 400 MB for 303 frames). The pieces were not tried. This replaces the parent spec's 30-frame windows.
 
 **Keep or reject**, per shot, compared with the unrefined shot. Keep only if median 2D error falls, jitter p95 rises by
-no more than 10%, foot skate by no more than 0.2 cm, and flips do not rise. Otherwise the shot stays unrefined, and the
+no more than 10% (or 0.1° if that is larger, so near-still clips are not rejected), foot skate by no more than 0.2 cm, and flips do not rise. Otherwise the shot stays unrefined, and the
 status bar says how many shots were kept.
 
 ### Auto-tune (`project`)
