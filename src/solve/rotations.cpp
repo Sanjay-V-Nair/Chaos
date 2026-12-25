@@ -226,4 +226,12 @@ Result<BodyAnim> solve_rotations(const Lifted3D& l, float height_m) {
   return out;
 }
 
+void clamp_to_limits(BodyAnim& anim) {
+  for (int b = 0; b < kBoneCount; ++b) {
+    if (leaf(b)) continue;
+    const Vec3 axis = b == Head ? Vec3{0, 1, 0} : normalize(anim.skel.offsets[b == Hips ? Spine : b + 1]);
+    for (auto& local : anim.local) local[b] = clamp_limits(local[b], axis, kJointLimits[b]);
+  }
+}
+
 }  // namespace chaos

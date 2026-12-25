@@ -43,6 +43,7 @@ if(CHAOS_MEDIA)
     solve/test_solve_clip.cpp
     solve/test_camera.cpp
     solve/test_score.cpp
+    solve/test_refine.cpp
     project/test_session.cpp
     project/test_project.cpp
     project/test_analyze.cpp

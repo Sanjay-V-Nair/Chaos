@@ -31,6 +31,7 @@ endif()
 if(CHAOS_MEDIA)
   include(cmake/FFmpeg.cmake)
   include(cmake/Models.cmake)
+  include(cmake/Ceres.cmake)
 endif()
 
 add_subdirectory(src/core)

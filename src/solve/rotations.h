@@ -32,4 +32,7 @@ extern const std::array<JointLimit, kBoneCount> kJointLimits;
 // side carries over, so twist does not jump. At a cut the carry restarts from the bind pose.
 Result<BodyAnim> solve_rotations(const Lifted3D& lifted, float height_m);
 
+// Swing-twist clamps every bone of every frame to kJointLimits, about its bind direction. Hands and toes are free.
+void clamp_to_limits(BodyAnim& anim);
+
 }  // namespace chaos
