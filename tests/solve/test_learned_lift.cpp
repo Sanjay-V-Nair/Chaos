@@ -28,9 +28,9 @@ std::vector<std::optional<Pose2D>> as_sam_track(const std::vector<std::array<Vec
     p.has_3d = true;
     for (auto& k : p.kp) k = {0, 0, 0.9f};
     for (int j = 0; j < kHalpeCount; ++j) {
-      if (chaos::test::kHalpeToMhr[j] < 0) continue;
+      if (chaos::kHalpeToMhr[j] < 0) continue;
       const Vec3 c = to_camera(h[j]);
-      p.kp3d[chaos::test::kHalpeToMhr[j]] = {c.x + noise(rng), c.y + noise(rng), c.z + noise(rng)};
+      p.kp3d[chaos::kHalpeToMhr[j]] = {c.x + noise(rng), c.y + noise(rng), c.z + noise(rng)};
     }
     out.push_back(p);
   }

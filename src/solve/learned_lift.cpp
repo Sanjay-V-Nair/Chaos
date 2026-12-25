@@ -1,6 +1,7 @@
 #include "solve/learned_lift.h"
 
 #include "solve/filter.h"
+#include "solve/observations.h"
 #include "solve/skeleton.h"
 
 #include <algorithm>
@@ -9,9 +10,6 @@
 namespace chaos {
 namespace {
 
-// Halpe-26 index → MHR-70 index; -1: derived (17 head top, 19 hip centre).
-constexpr std::array<int, kHalpeCount> kHalpeToMhr{0,  1,  2,  3,  4,  5,  6,  7,  8,  62, 41, 9,  10,
-                                                   11, 12, 13, 14, -1, 69, -1, 15, 18, 16, 19, 17, 20};
 // Extra points carried with the Halpe ones: left/right olecranon (63/64), left/right cubital fossa (65/66).
 constexpr int kPoints = kHalpeCount + 4;
 constexpr std::array<int, 4> kExtraMhr{63, 64, 65, 66};

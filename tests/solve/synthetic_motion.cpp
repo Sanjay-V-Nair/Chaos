@@ -123,4 +123,21 @@ Synthetic make_motion(Motion m, double seconds, float h, float sigma_px, std::ui
   return out;
 }
 
+void make_perspective(Synthetic& s, const Camera& cam, float sigma_px, std::uint32_t seed) {
+  std::mt19937 rng(seed);
+  std::normal_distribution<float> noise(0.0f, sigma_px > 0 ? sigma_px : 1.0f);
+  for (size_t f = 0; f < s.track.size(); ++f) {
+    Pose2D& pose = *s.track[f];
+    pose.box = {1e9f, 1e9f, -1e9f, -1e9f};
+    for (int j = 0; j < kHalpeCount; ++j) {
+      const auto px = project(cam, s.halpe[f][j], {0, 0, kCameraZ});
+      const float du = sigma_px > 0 ? noise(rng) : 0, dv = sigma_px > 0 ? noise(rng) : 0;
+      pose.kp[j].x = static_cast<float>(px[0]) + du;
+      pose.kp[j].y = static_cast<float>(px[1]) + dv;
+      pose.box = {std::min(pose.box[0], pose.kp[j].x), std::min(pose.box[1], pose.kp[j].y),
+                  std::max(pose.box[2], pose.kp[j].x), std::max(pose.box[3], pose.kp[j].y)};
+    }
+  }
+}
+
 }  // namespace chaos::test
