@@ -148,8 +148,8 @@ void AppController::clear_subject_boxes() {
 }
 
 void AppController::show_frame(std::uint32_t frame) {
+  if (!model_.project || (model_.still && model_.still->frame == frame)) return;  // asked every UI frame
   action("show_frame " + std::to_string(frame));
-  if (!model_.project || (model_.still && model_.still->frame == frame)) return;
   // shortcut: decodes forward from the start (or the last shown frame); slow to jump around long clips, add
   // seeking when clips get long.
   if (!still_decoder_ || frame < still_next_) {

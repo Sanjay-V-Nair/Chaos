@@ -4,6 +4,7 @@
 #include "../media/synth_video.h"
 #include "../rig/rig_builders.h"
 #include "core/file_io.h"
+#include "core/log.h"
 #include "image_write.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -141,7 +142,14 @@ TEST_CASE("controller shows a video frame and tracks a drawn box into the subjec
   c.new_project(dir, CHAOS_DEMO_IMAGE);
   c.start_analysis();
   tick_until_idle(model, c);
-  c.show_frame(0);
+  const auto log_path = open_log_file(dir / "logs");
+  REQUIRE(log_path);
+  for (int i = 0; i < 5; ++i) c.show_frame(0);  // the Video window asks on every UI frame
+  close_log_file();
+  std::ifstream log_in(*log_path);
+  int shown = 0;
+  for (std::string line; std::getline(log_in, line);) shown += line.find("action show_frame") != std::string::npos;
+  CHECK(shown == 1);
   REQUIRE(model.still);
   CHECK(model.still->width > 0);
   CHECK(model.still->rgba.size() == static_cast<size_t>(model.still->width) * model.still->height * 4);
