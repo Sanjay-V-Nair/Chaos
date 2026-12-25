@@ -64,7 +64,8 @@ Result<void> ensure_detections(Project& project, const PoseModelPaths& models, b
 }
 
 // Median of the 2D error over the scored frames.
-float median_error_pct(const std::vector<std::optional<VideoScore>>& scores) {
+// Median over the frames of each frame's mean; Refine and Auto-tune use the median over all joints (solve_clip.h).
+float median_frame_error_pct(const std::vector<std::optional<VideoScore>>& scores) {
   std::vector<float> e;
   for (const auto& s : scores)
     if (s) e.push_back(s->err_pct);
@@ -87,7 +88,7 @@ bool print_scores(const Project& p) {
     std::printf("scores: unavailable: %s\n", scores.error().message.c_str());
     return true;
   }
-  std::printf("video_match: %.1f err_pct: %.2f", mean_match(scores->video), median_error_pct(scores->video));
+  std::printf("video_match: %.1f err_pct: %.2f", mean_match(scores->video), median_frame_error_pct(scores->video));
   if (!scores->rig.empty()) std::printf(" rig_match: %.1f", mean_match(scores->rig));
   std::printf("\n");
   return true;

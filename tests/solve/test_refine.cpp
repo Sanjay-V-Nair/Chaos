@@ -150,3 +150,24 @@ TEST_CASE("refine_pieces cover a long shot") {
     }
   }
 }
+
+TEST_CASE("refine joins the pieces of a long shot without a jump") {
+  Case c = disturbed_walk(310.0 / 30);
+  for (size_t f = 0; f < c.views.size(); ++f)
+    if (f % 4) c.views[f] = FrameView{};  // fewer points: the pieces are under test, not the match
+  REQUIRE(refine_pieces(whole(c)).size() == 2);
+  const auto r = refine_shot(c.start, c.contacts, kCam, c.views, whole(c));
+  REQUIRE(r);
+  REQUIRE(r->local.size() == c.start.local.size());
+  REQUIRE(r->root.size() == c.start.root.size());
+  REQUIRE(r->confidence.size() == c.start.local.size());
+  const auto change = [&](size_t f, int b) { return conjugate(c.start.local[f][b]) * r->local[f][b]; };
+  float worst = 0, root = 0;
+  for (size_t f = 1; f < r->local.size(); ++f) {
+    root = std::max(root, length((r->root[f] - c.start.root[f]) - (r->root[f - 1] - c.start.root[f - 1])));
+    for (int b : kScoredBones) worst = std::max(worst, angle_between(change(f, b), change(f - 1, b)) / kDeg);
+  }
+  INFO("largest step of the change: " << worst << " deg, " << root << " m");
+  CHECK(worst < 6);
+  CHECK(root < 0.03f);
+}

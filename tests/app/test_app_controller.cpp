@@ -470,3 +470,87 @@ TEST_CASE("a rig that needs its mapping checked does not hide what refine and au
   CHECK(b.model.status.starts_with("auto-tune: Hold still set to "));
   CHECK(b.model.status.ends_with("; " + check));
 }
+
+TEST_CASE("refine asked for again after a cancel and an undo starts again") {
+  RefineBench b("chaos_ctrl_refine_again", 0.5);
+  b.refine_and_cancel();
+  b.c.set_refine(false);
+  REQUIRE_FALSE(b.model.clip_stale);
+  b.c.set_refine(true);
+  CHECK(b.model.busy);
+  b.c.cancel_analysis();
+  tick_until_idle(b.model, b.c);
+  b.c.undo();
+  b.c.redo();
+  CHECK(b.model.busy);
+  tick_until_idle(b.model, b.c);
+  CHECK_FALSE(b.model.clip_stale);
+}
+
+TEST_CASE("an edit after a cancelled bake still says the clip is out of date") {
+  RefineBench b("chaos_ctrl_refine_says", 0.5);
+  b.refine_and_cancel();
+  b.c.set_material_color("skin", {1, 0, 0});
+  CHECK(b.model.status == "the clip is out of date: press Bake again");
+}
+
+TEST_CASE("a stale clip is scored against the person it was baked from") {
+  const fs::path dir = fs::temp_directory_path() / "chaos_ctrl_refine_person";
+  auto cache = test::synthetic_cache(0.5);
+  for (auto& frame : cache.frames) {  // a second person, standing still beside the first
+    Pose2D other = cache.frames[0][0];
+    for (auto& k : other.kp) k.x += 500;
+    other.box[0] += 500, other.box[2] += 500;
+    frame.push_back(other);
+  }
+  test::make_synthetic_project(dir, CHAOS_DEMO_IMAGE, cache);
+  AppModel model;
+  AppController c(model, kModels);
+  c.open_project(dir);
+  c.select_subject({0, 0});
+  REQUIRE(model.scores);
+  const float before = mean_match(model.scores->video);
+  c.set_refine(true);
+  c.cancel_analysis();
+  tick_until_idle(model, c);
+  c.select_subject({0, 1});
+  c.cancel_analysis();
+  tick_until_idle(model, c);
+  REQUIRE(model.clip_stale);
+  c.set_material_color("skin", {1, 0, 0});
+  REQUIRE(model.scores);
+  CHECK(mean_match(model.scores->video) == before);
+  // A loose file has no video behind it, whatever is edited next.
+  c.undo(), c.undo(), c.undo();
+  c.cancel_analysis();
+  tick_until_idle(model, c);
+  c.bake_again();
+  tick_until_idle(model, c);
+  c.export_clip("a");
+  c.open_chaos(model.project->export_path("a"));
+  c.set_refine(true);
+  c.cancel_analysis();
+  tick_until_idle(model, c);
+  c.set_material_color("skin", {0, 1, 0});
+  CHECK_FALSE(model.scores);
+}
+
+TEST_CASE("a rig loaded while refine still has to bake is shown when it ends") {
+  RefineBench b("chaos_ctrl_refine_show", 0.5);
+  b.c.set_refine(true);
+  tick_until_idle(b.model, b.c);
+  b.c.export_clip("a");
+  b.c.open_chaos(b.model.project->export_path("a"));
+  const fs::path fbx = fs::temp_directory_path() / "chaos_ctrl_refine_show.fbx";
+  const std::string text = test::fbx_text(test::mixamo_fbx_nodes());
+  REQUIRE(write_file_atomic(fbx, std::span(reinterpret_cast<const std::byte*>(text.data()), text.size())).has_value());
+  b.c.load_rig(fbx);
+  REQUIRE(b.model.busy);
+  tick_until_idle(b.model, b.c);
+  CHECK(b.model.rig_clip);
+  CHECK(b.model.show_rig);
+  b.c.open_project(b.dir);  // the choice also survives opening a project
+  REQUIRE(b.model.busy);
+  tick_until_idle(b.model, b.c);
+  CHECK(b.model.show_rig);
+}

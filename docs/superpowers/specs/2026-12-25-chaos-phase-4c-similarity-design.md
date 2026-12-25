@@ -25,7 +25,9 @@ Done when scores show on the rig's clip (parent spec §15), and Refine lowers th
 - Dynamic time warping. It is only for clips that are not frame-locked; it moves to phase 5 with key poses.
 - Hand-editing poses, new detections, or re-running the networks.
 - Refining on the rig's own proportions. Refine works on the capture skeleton; the rig follows through retargeting.
-- Refining bones with no 2D joint of their own (spine chain, neck, head).
+- Scoring bones with no 2D joint of their own (spine chain, neck, head). Refine does turn them, to bring the shoulders
+  into place: a median 11° in world space for upper chest, neck and head on Landing.mp4, 3.4° on test.mp4. (Corrected
+  2026-12-25: this said they would not be refined.)
 
 ## Anti-goals
 

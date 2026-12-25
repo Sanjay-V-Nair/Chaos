@@ -79,9 +79,13 @@ Release build, on copies of the owner's projects with `Main_Rig.fbx`. Repeat bak
 | test.mp4 (303 frames, hold 0°) | off | 81 | 1.6 | 88 | 2.13° | |
 | | on, kept | 88 | 1.0 | 91 | 2.15° | 7 s, 416 MB peak |
 
+- 2D error here is the `err_pct` of `--eval`: the median frame's mean. Refine and Auto-tune judge by the median over all
+  joints, which is lower: Landing 3.76 → 1.12.
+- Refine also turns the upper chest, neck and head (median 11° on Landing), which have no scored 2D joint.
 - Auto-tune moves little: over the whole Hold still range the 2D error changes by about 0.2 points. With Refine on it
   picked 10° for Landing. The cost does not see that a held bone looks stiff.
-- **Not tested on real video:** clips with cuts, a moving camera, or a shot over 300 frames (synthetic tests only).
+- **Not tested on real video:** clips with cuts, a moving camera, or a shot over 300 frames (synthetic
+  tests, and variants cut, panned and lengthened from the cached analysis of test.mp4).
 - Ceres and Eigen are built with the app (about 100 s once) and optimised even in the debug build.
 
 ## Evaluation results (latest)

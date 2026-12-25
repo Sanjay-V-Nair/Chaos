@@ -231,10 +231,13 @@ void AppController::say_after_bake(std::string text) {
 void AppController::rebake() {
   if (!model_.project || !model_.project->detections()) return;
   const SessionModel inputs = solve_inputs(model_.project->session());
+  if (cancelled_ != inputs) cancelled_.reset();  // asked for something else since: coming back asks for it anew
   const bool current = model_.clip && baked_ == inputs;
   if (current || cancelled_ == inputs) {
     model_.clip_stale = !current;
-    return refresh_outputs();
+    refresh_outputs();
+    if (!current) say_after_bake("the clip is out of date: press Bake again");
+    return;
   }
   if (inputs.refine) return start_refined_bake();
   apply_bake(guarded([&] { return bake_session(*model_.project->detections(), inputs); }), inputs);
@@ -284,11 +287,13 @@ void AppController::start_refined_bake() {
     return [this, bake = std::move(bake), inputs]() mutable { apply_bake(std::move(bake), std::move(inputs)); };
   });
   model_.clip_stale = true;
+  show_rig_after_bake_ = !model_.clip && model_.show_rig;
   if (!model_.clip) rebake_rig();  // nothing to show yet: at least this project's rig, not the last one's
 }
 
 void AppController::apply_bake(Result<Bake> result, SessionModel solved) {
   std::string note = std::exchange(after_bake_, "");
+  const bool show_rig = std::exchange(show_rig_after_bake_, false);
   if (!note.empty()) note += "; ";
   if (!result && result.error().code == Errc::cancelled) {
     cancelled_ = std::move(solved);
@@ -309,6 +314,7 @@ void AppController::apply_bake(Result<Bake> result, SessionModel solved) {
   if (!r.note.empty()) log(LogLevel::info, "not refined: " + r.note);
   model_.status = "saved";
   refresh_outputs();
+  if (show_rig) model_.show_rig = model_.rig_clip.has_value();
   say_after_bake(note + "refined " + std::to_string(r.kept) + " of " + std::to_string(r.shots) + " shots");
 }
 
@@ -336,10 +342,10 @@ void AppController::drop_clip() {
 void AppController::rescore() {
   model_.scores.reset();
   model_.scores_error.clear();
-  if (!model_.clip) return;
+  if (!model_.clip || !baked_) return;  // no baked_: a loose file, or new detections
   std::optional<RigMotion> rig;
   if (model_.rig_clip && model_.bone_map) rig = RigMotion{*model_.rig_clip, {model_.bone_map->rig_bone.begin(), model_.bone_map->rig_bone.end()}};
-  auto scores = guarded([&] { return score_clip(*model_.project->detections(), model_.project->session(), *model_.clip, rig ? &*rig : nullptr); });
+  auto scores = guarded([&] { return score_clip(*model_.project->detections(), *baked_, *model_.clip, rig ? &*rig : nullptr); });
   model_.scores_error = scores ? "" : scores.error().message;
   if (scores) model_.scores = std::move(*scores);
   else log(LogLevel::warn, "no scores: " + model_.scores_error);
@@ -467,6 +473,7 @@ void AppController::load_rig(const std::filesystem::path& fbx) {
   mesh_path_.clear();  // an explicit Load re-reads the mesh: the file may have been re-exported over the same path
   after_command(model_.project->commands().execute(make_set_rig(model_.project->session(), path)));
   model_.show_rig = model_.rig_clip.has_value();
+  show_rig_after_bake_ = model_.busy;
 }
 
 void AppController::map_bone(int canonical, std::string rig_name) {

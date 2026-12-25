@@ -50,6 +50,7 @@ class AppController {
   void set_show_rig(bool on) {
     action(std::string("set_show_rig ") + (on ? "1" : "0"));
     model_.show_rig = on && model_.rig_clip;
+    show_rig_after_bake_ = on && model_.busy;
   }
   void set_show_mesh(bool on) {
     action(std::string("set_show_mesh ") + (on ? "1" : "0"));
@@ -101,6 +102,7 @@ class AppController {
   std::optional<std::function<void()>> slot_;  // worker → main thread, guarded by slot_mutex_
   std::optional<SessionModel> baked_;      // solve inputs of model.clip, see solve_inputs()
   std::optional<SessionModel> cancelled_;  // solve inputs whose bake the user stopped: not started again by itself
+  bool show_rig_after_bake_ = false;       // the rig was asked for while its clip was still baking
   std::string after_bake_;                 // said once the running bake ends
   bool box_job_ = false;                         // the running job tracks drawn boxes
   std::unique_ptr<VideoDecoder> still_decoder_;  // video view; next() yields frame still_next_
