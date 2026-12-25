@@ -1,5 +1,7 @@
 #include "app/ui/app_controller.h"
 
+#include "project/score_session.h"
+
 #include "core/log.h"
 
 #include "core/file_io.h"
@@ -54,8 +56,7 @@ void AppController::new_project(const std::filesystem::path& dir, const std::fil
   auto p = Project::create(dir, video);
   if (!p) return report(p.error());
   model_.project = std::move(*p);
-  model_.clip.reset();
-  model_.playback = {};
+  drop_clip();
   model_.still.reset();
   still_decoder_.reset();
   model_.status = "project created: press Analyse";
@@ -67,8 +68,7 @@ void AppController::open_project(const std::filesystem::path& dir) {
   auto p = Project::open(dir);
   if (!p) return report(p.error());
   model_.project = std::move(*p);
-  model_.clip.reset();
-  model_.playback = {};
+  drop_clip();
   model_.still.reset();
   still_decoder_.reset();
   if (!model_.project->detections()) {
@@ -210,12 +210,32 @@ void AppController::rebake() {
   auto clip = guarded([&] { return bake_clip(*model_.project->detections(), model_.project->session()); });
   if (!clip) {
     model_.clip.reset();
+    model_.scores.reset();
+    model_.scores_error.clear();
     rebake_rig();  // no clip: drops the rig motion so the viewport cannot show a stale take
     return report(clip.error());
   }
   model_.clip = std::move(*clip);
   rebake_rig();
+  rescore();
   if (auto w = still_subject_warning(*model_.project->detections(), model_.project->session()); !w.empty()) model_.status = w;
+}
+
+void AppController::drop_clip() {
+  model_.clip.reset();
+  model_.scores.reset();
+  model_.scores_error.clear();
+  model_.playback = {};
+}
+
+void AppController::rescore() {
+  model_.scores.reset();
+  std::optional<RigMotion> rig;
+  if (model_.rig_clip && model_.bone_map) rig = RigMotion{*model_.rig_clip, {model_.bone_map->rig_bone.begin(), model_.bone_map->rig_bone.end()}};
+  auto scores = guarded([&] { return score_clip(*model_.project->detections(), model_.project->session(), *model_.clip, rig ? &*rig : nullptr); });
+  model_.scores_error = scores ? "" : scores.error().message;
+  if (scores) model_.scores = std::move(*scores);
+  else log(LogLevel::warn, "no scores: " + model_.scores_error);
 }
 
 void AppController::rebake_rig() {
@@ -416,8 +436,8 @@ void AppController::open_chaos(const std::filesystem::path& file) {
   if (!bytes) return report(bytes.error());
   auto clip = decode_clip(*bytes);
   if (!clip) return report(clip.error());
+  drop_clip();
   model_.clip = std::move(*clip);
-  model_.playback = {};
   model_.status = "opened " + file.string();
 }
 

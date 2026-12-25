@@ -71,6 +71,8 @@ class AppController {
   void action(std::string_view what);  // logs one user action
   void after_command(const Result<void>& r);
   void rebake();
+  void rescore();     // clip and rig_clip against the cached video analysis → model.scores
+  void drop_clip();   // no clip, no scores, playback at the start
   void rebake_rig();  // session rig → model.rig, bone_map, rig_clip (cleared without a rig)
   void load_rig_mesh();     // model.rig → rig_mesh and texture_candidates, when the rig file changed
   void refresh_materials();  // session overrides + texture search → materials, textures

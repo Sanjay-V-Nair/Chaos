@@ -1,4 +1,5 @@
 #include "app/ui/app_controller.h"
+#include "../project/synthetic_project.h"
 #include "codec/clip_codec.h"
 #include "codec/error_metric.h"
 #include "../media/synth_video.h"
@@ -278,4 +279,25 @@ TEST_CASE("controller shows rig materials and assigns a texture") {
   c.load_rig(rig);
   REQUIRE(model.materials.size() == 1);
   CHECK(model.materials[0].name == "Jersey");
+}
+
+TEST_CASE("scores follow the clip") {
+  const fs::path dir = fs::temp_directory_path() / "chaos_ctrl_scores", empty = fresh_dir("chaos_ctrl_scores_empty");
+  test::make_synthetic_project(dir, CHAOS_DEMO_IMAGE, test::synthetic_cache(1));
+  AppModel model;
+  AppController c(model, kModels);
+  c.open_project(dir);
+  REQUIRE(model.clip);
+  REQUIRE(model.scores);
+  CHECK(model.scores->video.size() == model.clip->frames());
+  c.export_clip("a");
+  c.open_chaos(model.project->export_path("a"));
+  REQUIRE(model.clip);
+  CHECK_FALSE(model.scores);  // a loose file has no video behind it
+  c.undo();                   // nothing to undo: still that file
+  CHECK_FALSE(model.scores);
+  c.open_project(dir);
+  CHECK(model.scores);
+  c.new_project(empty, CHAOS_DEMO_IMAGE);
+  CHECK_FALSE(model.scores);
 }

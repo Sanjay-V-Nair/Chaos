@@ -94,7 +94,7 @@ Result<DetectionCache> analyze_video(const std::filesystem::path& video, const s
   return cache;
 }
 
-Result<SolvedClip> solve_session(const DetectionCache& cache, const SessionModel& session) {
+Result<std::vector<std::optional<Pose2D>>> session_track(const DetectionCache& cache, const SessionModel& session) {
   SubjectChoice choice{};
   if (session.subject) {
     choice = *session.subject;
@@ -103,7 +103,11 @@ Result<SolvedClip> solve_session(const DetectionCache& cache, const SessionModel
     if (!pick) return std::unexpected(pick.error());
     choice = *pick;
   }
-  auto track = track_subject(cache.frames, choice, cache.cuts);
+  return track_subject(cache.frames, choice, cache.cuts);
+}
+
+Result<SolvedClip> solve_session(const DetectionCache& cache, const SessionModel& session) {
+  auto track = session_track(cache, session);
   if (!track) return std::unexpected(track.error());
   SolveSettings settings;
   settings.height_m = session.subject_height_m;

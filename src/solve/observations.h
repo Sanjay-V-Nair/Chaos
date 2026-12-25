@@ -3,7 +3,7 @@
 // What the video shows of the subject on each baked frame: the 2D joints Refine and the scores compare against.
 
 #include "pose2d/pose_types.h"
-#include "solve/rotations.h"
+#include "solve/skeleton.h"
 
 #include <array>
 #include <optional>
@@ -36,9 +36,17 @@ struct FrameView {
   std::array<SeenJoint, kScoredCount> joints{};  // by kScoredBones
 };
 
-// Per baked frame of `anim`: the source frame nearest in time, from the same shot and at most 1.5 source intervals
-// away. source_cuts: ascending source-frame indices where a shot starts.
+// When each frame of a baked clip happens.
+struct ClipTiming {
+  double rate_hz, start_s;
+  size_t frames;
+};
+
+// Baked frames where a shot starts, as learned_lift places them. source_cuts: ascending source-frame indices.
+std::vector<int> baked_cuts(std::span<const double> times, std::span<const int> source_cuts, const ClipTiming& timing);
+
+// Per baked frame: the source frame nearest in time, from the same shot and at most 1.5 source intervals away.
 std::vector<FrameView> observe(std::span<const double> times, std::span<const std::optional<Pose2D>> track,
-                               std::span<const int> source_cuts, const BodyAnim& anim);
+                               std::span<const int> source_cuts, const ClipTiming& timing);
 
 }  // namespace chaos

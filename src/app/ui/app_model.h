@@ -4,6 +4,7 @@
 #include "codec/clip_codec.h"
 #include "project/analyze.h"
 #include "project/project.h"
+#include "solve/score.h"
 #include "rig/bone_map.h"
 #include "rig/rig_mesh.h"
 
@@ -48,6 +49,8 @@ struct MaterialView {
 struct AppModel {
   std::unique_ptr<Project> project;
   std::optional<Clip> clip;  // what the viewport shows
+  std::optional<ClipScores> scores;  // clip and rig_clip against the video; empty when there is no video behind them
+  std::string scores_error;          // why scores is empty, "" = nothing to score
   Playback playback;
   std::string status;  // last message for the status bar
   std::atomic<bool> busy{false};

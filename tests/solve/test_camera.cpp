@@ -1,4 +1,5 @@
 #include "solve/camera.h"
+#include "solve/learned_lift.h"
 #include "synthetic_motion.h"
 
 #include <catch2/catch_approx.hpp>
@@ -19,14 +20,6 @@ FrameView seen_from(std::span<const Vec3, kBoneCount> joints, Vec3 t) {
     v.joints[i] = {static_cast<float>(px[0]), static_cast<float>(px[1]), 0.9f, {}};
   }
   return v;
-}
-
-BodyAnim timing(size_t frames, double rate, std::vector<int> cuts) {
-  BodyAnim a;
-  a.rate_hz = rate;
-  a.local.resize(frames);
-  a.cuts = std::move(cuts);
-  return a;
 }
 
 }  // namespace
@@ -65,14 +58,14 @@ TEST_CASE("observe never borrows a frame across a cut") {
   for (auto& p : m.track) p->box = {0, 0, 100, 300};
   m.track[5].reset();  // the first frame of shot 2
   for (size_t f = 0; f < 5; ++f) m.track[f]->kp[5].x = 1;
-  const auto v = observe(m.times, m.track, std::vector<int>{5}, timing(10, 30, {5}));
+  const auto v = observe(m.times, m.track, std::vector<int>{5}, {30, 0, 10});
   REQUIRE(v.size() == 10);
   CHECK(v[4].joints[0].u == 1);
   CHECK(v[5].box_side == 0);
   CHECK(v[6].box_side == 300);
   CHECK(v[6].joints[0].u != 1);
   // Baked twice as fast: the sample between two shots still belongs to the first one.
-  const auto fast = observe(m.times, m.track, std::vector<int>{5}, timing(19, 60, {10}));
+  const auto fast = observe(m.times, m.track, std::vector<int>{5}, {60, 0, 19});
   CHECK(fast[9].joints[0].u == 1);
   CHECK(fast[10].box_side == 0);
 }
@@ -82,8 +75,19 @@ TEST_CASE("observe leaves box_side 0 where nobody is tracked") {
   for (auto& p : m.track) p->box = {0, 0, 100, 300};
   m.track[2].reset();
   m.track[1]->kp[9].score = 0.2f;  // left wrist, unseen
-  const auto v = observe(m.times, m.track, {}, timing(4, 30, {}));
+  const auto v = observe(m.times, m.track, {}, {30, 0, 4});
   CHECK(v[0].box_side == 300);
   CHECK(v[1].joints[2].score == 0);
   CHECK(v[2].box_side == 0);
+}
+
+TEST_CASE("baked_cuts are the cuts the solve reports") {
+  const auto m = test::make_motion(test::Motion::walk_in_place, 2, 1.75f, 0, 1);
+  std::vector<double> times;  // uneven source, resampled by the lift
+  for (size_t f = 0; f < m.times.size(); ++f) times.push_back(static_cast<double>(f) / 23.0);
+  const std::vector<int> cuts{0, 20, 41, 900};
+  const auto lifted = learned_lift(times, m.track, cuts, 1.75f);
+  REQUIRE(lifted);
+  REQUIRE(lifted->cuts.size() == 2);
+  CHECK(baked_cuts(times, cuts, {lifted->rate_hz, lifted->start_s, lifted->joints.size()}) == lifted->cuts);
 }

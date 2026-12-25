@@ -1,6 +1,7 @@
 #include "app/ui/panels.h"
 
 #include "app/ui/layout.h"
+#include "app/ui/score_strip.h"
 #include "core/log.h"
 #include "rig/texture_find.h"
 #include "solve/skeleton.h"
@@ -245,6 +246,51 @@ void Panels::video_panel(const AppModel& model, AppController& controller) {
   ImGui::End();
 }
 
+namespace {
+
+// A measure that may be unknown (negative).
+void measure_text(const char* name, float value, const char* unit) {
+  if (value < 0) ImGui::Text("%s: not known", name);
+  else ImGui::Text("%s: %.1f %s", name, value, unit);
+}
+
+template <class Score>
+void match_strip(const char* label, const std::vector<std::optional<Score>>& scores, std::size_t frame, const Clip& clip, Playback& pb) {
+  const auto hit = score_strip(label, scores.size(), frame, [&](std::size_t f) { return scores[f] ? std::optional(scores[f]->match) : std::nullopt; });
+  if (hit) {
+    pb.playing = false;
+    pb.time_s = clip.start_s + static_cast<double>(*hit) / clip.rate_hz;
+  }
+  ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+  const float mean = mean_match(scores);
+  if (mean < 0) ImGui::Text("%s: not seen", label);
+  else ImGui::Text("%s: %.0f", label, mean);
+}
+
+}  // namespace
+
+void Panels::scores_view(const AppModel& model, Playback& pb) {
+  if (!model.scores) {
+    if (!model.scores_error.empty()) ImGui::TextDisabled("No scores: %s", model.scores_error.c_str());
+    return;
+  }
+  const ClipScores& s = *model.scores;
+  const std::size_t f = frame_at(*model.clip, pb.time_s);
+  match_strip("Video match", s.video, f, *model.clip, pb);
+  if (!s.rig.empty()) match_strip("Rig match", s.rig, f, *model.clip, pb);
+  if (f < s.video.size() && s.video[f]) {
+    const VideoScore& v = *s.video[f];
+    ImGui::Text("2D error: %.1f px (%.1f%% of the body)", v.err_px, v.err_pct);
+    measure_text("Against the 3D guess: position", v.pos_cm, "cm");
+    measure_text("  limb direction", v.dir_deg, "deg");
+    measure_text("  elbow and knee bend", v.bend_deg, "deg");
+    ImGui::Text("Planted feet: %s", v.feet_hold ? "hold" : "slide");
+  } else {
+    ImGui::TextDisabled("The subject is not seen on this frame");
+  }
+  if (f < s.rig.size() && s.rig[f]) ImGui::Text("Rig: limbs off by %.1f deg, feet slide %.1f cm", s.rig[f]->dir_deg, s.rig[f]->slide_cm);
+}
+
 void Panels::playback_panel(const AppModel& model, AppController& controller) {
   ImGui::Begin("Playback");
   if (model.clip && model.clip->frames() > 0) {
@@ -254,6 +300,7 @@ void Panels::playback_panel(const AppModel& model, AppController& controller) {
     ImGui::SliderScalar("Time (s)", ImGuiDataType_Double, &pb.time_s, &lo, &hi, "%.2f");
     ImGui::SliderFloat("Speed", &pb.speed, 0.1f, 2.0f, "%.1fx");
     ImGui::Text("Frame %zu / %zu", frame_at(*model.clip, pb.time_s) + 1, model.clip->frames());
+    scores_view(model, pb);
     controller.set_playback(pb);
   } else {
     ImGui::TextDisabled("No clip loaded");

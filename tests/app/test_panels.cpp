@@ -1,4 +1,5 @@
 #include "app/ui/app_controller.h"
+#include "../project/synthetic_project.h"
 #include "app/ui/panels.h"
 #include "../rig/fbx_text.h"
 #include "../rig/rig_builders.h"
@@ -89,4 +90,30 @@ TEST_CASE("panels draw a loaded rig's windows for several frames", "[panels]") {
     INFO(event);
     CHECK(text.str().find(event) != std::string::npos);
   }
+}
+
+TEST_CASE("panels draw the score strips", "[panels]") {
+  const fs::path dir = fs::temp_directory_path() / "chaos_panels_scores";
+  test::make_synthetic_project(dir, CHAOS_DEMO_IMAGE, test::synthetic_cache(1));
+  const fs::path rig = fs::temp_directory_path() / "chaos_panels_scores.fbx";
+  const std::string text = test::fbx_text(test::mixamo_fbx_nodes());
+  REQUIRE(write_file_atomic(rig, std::span(reinterpret_cast<const std::byte*>(text.data()), text.size())).has_value());
+  ImGuiContext* ctx = ImGui::CreateContext();
+  ImGuiIO& io = ImGui::GetIO();
+  io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+  io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+  io.DisplaySize = {1280, 800};
+  io.DeltaTime = 1.0f / 60;
+  io.IniFilename = nullptr;
+  AppModel model;
+  AppController c(model, {CHAOS_YOLOX_ONNX, CHAOS_RTMPOSE_ONNX, CHAOS_SAM3DB_DIR});
+  Panels panels("test gpu", nullptr);
+  c.open_project(dir);
+  REQUIRE(model.scores);
+  draw_frames(panels, model, c, 3);
+  c.load_rig(rig);
+  REQUIRE(model.scores);
+  CHECK(model.scores->rig.size() == model.clip->frames());
+  draw_frames(panels, model, c, 3);
+  ImGui::DestroyContext(ctx);
 }

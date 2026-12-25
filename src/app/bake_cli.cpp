@@ -1,5 +1,7 @@
 #include "app/bake_cli.h"
 
+#include "project/score_session.h"
+
 #include "codec/clip_codec.h"
 #include "core/file_io.h"
 #include "project/analyze.h"
@@ -59,6 +61,36 @@ Result<void> ensure_detections(Project& project, const PoseModelPaths& models, b
   auto cache = analyze_video(project.source(), project.source_hash(), **pose, **body, progress, deep);
   if (!cache) return std::unexpected(cache.error());
   return project.store_detections(*cache);
+}
+
+// Median of the 2D error over the scored frames.
+float median_error_pct(const std::vector<std::optional<VideoScore>>& scores) {
+  std::vector<float> e;
+  for (const auto& s : scores)
+    if (s) e.push_back(s->err_pct);
+  if (e.empty()) return -1;
+  std::nth_element(e.begin(), e.begin() + static_cast<std::ptrdiff_t>(e.size() / 2), e.end());
+  return e[e.size() / 2];
+}
+
+// The second --eval line. False only when the clip itself cannot be baked.
+bool print_scores(const Project& p) {
+  auto clip = bake_clip(*p.detections(), p.session());
+  auto rig = clip ? bake_rig(*clip, p.session()) : Result<std::optional<RigMotion>>(std::unexpected(clip.error()));
+  if (!clip) {
+    fail(clip.error());
+    return false;
+  }
+  if (!rig) std::printf("rig: unavailable: %s\n", rig.error().message.c_str());
+  const auto scores = score_clip(*p.detections(), p.session(), *clip, rig && *rig ? &**rig : nullptr);
+  if (!scores) {
+    std::printf("scores: unavailable: %s\n", scores.error().message.c_str());
+    return true;
+  }
+  std::printf("video_match: %.1f err_pct: %.2f", mean_match(scores->video), median_error_pct(scores->video));
+  if (!scores->rig.empty()) std::printf(" rig_match: %.1f", mean_match(scores->rig));
+  std::printf("\n");
+  return true;
 }
 
 }  // namespace
@@ -188,7 +220,7 @@ int run_eval(int argc, char** argv, const PoseModelPaths& models) {
   std::printf("frames: %zu skate_cm: %.2f flips: %d jitter_p95_deg: %.2f shots: %zu camera_moving: %s\n",
               solved->anim.local.size(), m.foot_skate_m * 100, m.flips, m.jitter_p95_deg, solved->anim.cuts.size() + 1,
               m.camera_moving ? "yes" : "no");
-  return 0;
+  return print_scores(p) ? 0 : 1;
 }
 
 }  // namespace chaos

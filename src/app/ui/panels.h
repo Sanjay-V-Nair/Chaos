@@ -28,6 +28,7 @@ class Panels {
   void project_panel(const AppModel& model, AppController& controller);
   void subject_panel(const AppModel& model, AppController& controller);
   void playback_panel(const AppModel& model, AppController& controller);
+  void scores_view(const AppModel& model, Playback& pb);  // the strips and numbers under the time slider
   void export_panel(const AppModel& model, AppController& controller);
   void contacts_panel(const AppModel& model, AppController& controller);
   void video_panel(const AppModel& model, AppController& controller);

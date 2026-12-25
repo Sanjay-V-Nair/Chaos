@@ -46,6 +46,7 @@ if(CHAOS_MEDIA)
     project/test_session.cpp
     project/test_project.cpp
     project/test_analyze.cpp
+    project/test_score_session.cpp
     pose2d/test_pose_estimator.cpp
     body3d/test_gguf.cpp
     body3d/test_body_estimator.cpp)
@@ -58,7 +59,7 @@ if(CHAOS_MEDIA)
 endif()
 
 if(TARGET chaos_app_lib)
-  target_sources(chaos_tests PRIVATE app/test_orbit_camera.cpp app/test_app_controller.cpp app/test_image_file.cpp app/test_mesh_renderer.cpp app/test_layout.cpp app/test_panels.cpp)
+  target_sources(chaos_tests PRIVATE app/test_orbit_camera.cpp app/test_app_controller.cpp app/test_image_file.cpp app/test_mesh_renderer.cpp app/test_layout.cpp app/test_panels.cpp app/test_score_strip.cpp)
   target_link_libraries(chaos_tests PRIVATE chaos_app_lib)
 endif()
 

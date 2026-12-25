@@ -26,24 +26,39 @@ double source_interval(std::span<const double> times) {
   return dt[dt.size() / 2];
 }
 
-long shot_of(std::span<const int> cuts, size_t frame) {
-  return std::upper_bound(cuts.begin(), cuts.end(), static_cast<int>(frame)) - cuts.begin();
+double time_of(const ClipTiming& c, size_t k) { return c.start_s + static_cast<double>(k) / c.rate_hz; }
+
+// The cuts learned_lift counts: inside the clip, strictly ascending.
+std::vector<int> used_cuts(std::span<const int> cuts, size_t frames) {
+  std::vector<int> out;
+  for (int c : cuts)
+    if (c > 0 && static_cast<size_t>(c) < frames && (out.empty() || c > out.back())) out.push_back(c);
+  return out;
 }
 
 }  // namespace
 
+std::vector<int> baked_cuts(std::span<const double> times, std::span<const int> source_cuts, const ClipTiming& timing) {
+  std::vector<int> out;
+  size_t k = 0;
+  for (int c : used_cuts(source_cuts, times.size())) {
+    while (k < timing.frames && time_of(timing, k) < times[static_cast<size_t>(c)]) ++k;
+    if (k < timing.frames) out.push_back(static_cast<int>(k));
+  }
+  return out;
+}
+
 std::vector<FrameView> observe(std::span<const double> times, std::span<const std::optional<Pose2D>> track,
-                               std::span<const int> source_cuts, const BodyAnim& anim) {
-  std::vector<int> cuts;  // the shots learned_lift counts: inside the clip, strictly ascending
-  for (int c : source_cuts)
-    if (c > 0 && static_cast<size_t>(c) < times.size() && (cuts.empty() || c > cuts.back())) cuts.push_back(c);
+                               std::span<const int> source_cuts, const ClipTiming& timing) {
+  const std::vector<int> cuts = used_cuts(source_cuts, times.size());
   const double reach = 1.5 * source_interval(times);
-  std::vector<FrameView> out(anim.local.size());
+  std::vector<FrameView> out(timing.frames);
+  size_t shot = 0;
   for (size_t k = 0; k < out.size(); ++k) {
-    const double t = anim.start_s + static_cast<double>(k) / anim.rate_hz;
-    const long shot = shot_of(anim.cuts, k);
-    const size_t a = shot == 0 ? 0 : static_cast<size_t>(cuts[static_cast<size_t>(shot) - 1]);
-    const size_t b = static_cast<size_t>(shot) < cuts.size() ? static_cast<size_t>(cuts[static_cast<size_t>(shot)]) : times.size();
+    const double t = time_of(timing, k);
+    while (shot < cuts.size() && times[static_cast<size_t>(cuts[shot])] <= t) ++shot;
+    const size_t a = shot == 0 ? 0 : static_cast<size_t>(cuts[shot - 1]);
+    const size_t b = shot < cuts.size() ? static_cast<size_t>(cuts[shot]) : times.size();
     const auto later = static_cast<size_t>(std::lower_bound(times.begin() + a, times.begin() + b, t) - times.begin());
     size_t best = std::min(later, b - 1);
     if (later > a && std::fabs(times[later - 1] - t) <= std::fabs(times[best] - t)) best = later - 1;

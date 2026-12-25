@@ -28,7 +28,9 @@ struct Progress {
 Result<DetectionCache> analyze_video(const std::filesystem::path& video, const std::string& source_hash,
                                      PoseEstimator& pose, BodyEstimator& body, Progress& progress, bool deep = false);
 
-// Track (session subject, else auto_subject) → solve_clip (session height, contact overrides).
+// The subject's detection per source frame: the session's subject, else auto_subject.
+Result<std::vector<std::optional<Pose2D>>> session_track(const DetectionCache& cache, const SessionModel& session);
+// session_track → solve_clip (session height, contact overrides).
 Result<SolvedClip> solve_session(const DetectionCache& cache, const SessionModel& session);
 // solve_session → Clip with the canonical skeleton.
 Result<Clip> bake_clip(const DetectionCache& cache, const SessionModel& session);
