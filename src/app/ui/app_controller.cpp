@@ -19,6 +19,15 @@ namespace {
 double seconds_since(std::chrono::steady_clock::time_point t) {
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
 }
+
+// The session without what the solve never reads. A new session field counts as read until it is listed here.
+SessionModel solve_inputs(SessionModel s) {
+  s.subject_boxes.clear();
+  s.rig_path.clear();
+  s.bone_fixes.clear();
+  s.material_overrides.clear();
+  return s;
+}
 }  // namespace
 
 std::size_t frame_at(const Clip& clip, double t) {
@@ -46,7 +55,7 @@ void AppController::report(const Error& e) {
 void AppController::action(std::string_view what) { log(LogLevel::debug, "action " + std::string(what)); }
 
 bool AppController::refuse_if_busy() {
-  if (model_.busy) model_.status = "analysis running: cancel it first";
+  if (model_.busy) model_.status = "working: cancel it first";
   return model_.busy;
 }
 
@@ -79,7 +88,7 @@ void AppController::open_project(const std::filesystem::path& dir) {
   rebake();
 }
 
-void AppController::start_job(std::string status, Job job) {
+void AppController::start_work(std::string status, Work work) {
   if (refuse_if_busy()) return;
   if (!model_.project) {
     model_.status = "open or create a project first";
@@ -92,7 +101,15 @@ void AppController::start_job(std::string status, Job job) {
   model_.status = std::move(status);
   job_started_ = std::chrono::steady_clock::now();
   log(LogLevel::info, "job started: " + model_.status);
-  worker_ = std::thread([this, job = std::move(job)] {
+  worker_ = std::thread([this, work = std::move(work)] {
+    auto step = work();
+    std::lock_guard lock(slot_mutex_);
+    slot_ = std::move(step);
+  });
+}
+
+void AppController::start_job(std::string status, Job job) {
+  start_work(std::move(status), [this, job = std::move(job)]() -> std::function<void()> {
     auto run = [&]() -> Result<DetectionCache> {
       auto pose = PoseEstimator::create(models_);
       if (!pose) return std::unexpected(pose.error());
@@ -100,9 +117,7 @@ void AppController::start_job(std::string status, Job job) {
       if (!body) return std::unexpected(body.error());
       return job(**pose, **body);
     };
-    auto result = guarded(run);
-    std::lock_guard lock(slot_mutex_);
-    slot_ = std::move(result);
+    return [this, result = guarded(run)]() mutable { apply_analysis(std::move(result)); };
   });
 }
 
@@ -186,42 +201,99 @@ void AppController::cancel_analysis() {
 }
 
 void AppController::apply_analysis(Result<DetectionCache> result) {
-  model_.busy = false;
   if (!result) return report(result.error());
+  forget_bake();
   if (auto r = model_.project->store_detections(*result); !r) return report(r.error());
   if (box_job_) {
     const SubjectChoice first{model_.project->session().subject_boxes.front().frame, 0};
     after_command(model_.project->commands().execute(make_select_subject(model_.project->session(), first)));
-    if (model_.status == "saved") model_.status = "boxes tracked";
+    say_after_bake("boxes tracked");
     return;
   }
   model_.status = "analysis done";
   if (model_.project->session().subject) {
     // The old (frame, index) points into the replaced detections: it may now name someone else.
     after_command(model_.project->commands().execute(make_clear_subject(model_.project->session())));
-    if (model_.status == "saved") model_.status = "analysis done: pick the subject again";
+    say_after_bake("analysis done: pick the subject again");
     return;
   }
   rebake();
 }
 
+void AppController::say_after_bake(std::string text) {
+  if (model_.busy) after_bake_ = std::move(text);
+  else if (model_.status == "saved") model_.status = std::move(text);
+}
+
 void AppController::rebake() {
   if (!model_.project || !model_.project->detections()) return;
-  auto clip = guarded([&] { return bake_clip(*model_.project->detections(), model_.project->session()); });
-  if (!clip) {
-    model_.clip.reset();
-    model_.scores.reset();
-    model_.scores_error.clear();
-    rebake_rig();  // no clip: drops the rig motion so the viewport cannot show a stale take
-    return report(clip.error());
+  const SessionModel inputs = solve_inputs(model_.project->session());
+  const bool current = model_.clip && baked_ == inputs;
+  if (current || cancelled_ == inputs) {
+    model_.clip_stale = !current;
+    return refresh_outputs();
   }
-  model_.clip = std::move(*clip);
+  if (inputs.refine) return start_refined_bake();
+  apply_bake(guarded([&] { return bake_session(*model_.project->detections(), inputs); }), inputs);
+}
+
+void AppController::bake_again() {
+  action("bake_again");
+  if (!model_.project || refuse_if_busy()) return;
+  cancelled_.reset();
+  rebake();
+}
+
+void AppController::start_refined_bake() {
+  // The worker gets copies: the project may not be touched off the main thread.
+  start_work("refining...", [this, cache = *model_.project->detections(),
+                             inputs = solve_inputs(model_.project->session())]() -> std::function<void()> {
+    auto bake = guarded([&] { return bake_session(cache, inputs, {&model_.progress.cancel, &model_.progress.fraction}); });
+    return [this, bake = std::move(bake), inputs]() mutable { apply_bake(std::move(bake), std::move(inputs)); };
+  });
+  model_.clip_stale = true;
+  if (!model_.clip) rebake_rig();  // nothing to show yet: at least this project's rig, not the last one's
+}
+
+void AppController::apply_bake(Result<Bake> result, SessionModel solved) {
+  std::string note = std::exchange(after_bake_, "");
+  if (!note.empty()) note += "; ";
+  if (!result && result.error().code == Errc::cancelled) {
+    cancelled_ = std::move(solved);
+    model_.status = note + "bake cancelled: the clip is out of date";
+    return;  // the old clip stays, marked stale
+  }
+  forget_bake();
+  model_.clip_stale = false;
+  if (!result) {
+    model_.clip.reset();
+    refresh_outputs();  // no clip: drops the rig motion so the viewport cannot show a stale take
+    return report(result.error());
+  }
+  model_.clip = std::move(result->clip);
+  baked_ = std::move(solved);
+  if (const RefineReport& r = result->refine; r.shots > 0) {
+    model_.status = note + "refined " + std::to_string(r.kept) + " of " + std::to_string(r.shots) + " shots";
+    if (!r.note.empty()) log(LogLevel::info, "not refined: " + r.note);
+  }
+  refresh_outputs();
+}
+
+void AppController::forget_bake() {
+  baked_.reset();
+  cancelled_.reset();
+}
+
+void AppController::refresh_outputs() {
   rebake_rig();
   rescore();
+  if (!model_.clip) return;
   if (auto w = still_subject_warning(*model_.project->detections(), model_.project->session()); !w.empty()) model_.status = w;
 }
 
 void AppController::drop_clip() {
+  forget_bake();
+  model_.clip_stale = false;
   model_.clip.reset();
   model_.scores.reset();
   model_.scores_error.clear();
@@ -230,6 +302,8 @@ void AppController::drop_clip() {
 
 void AppController::rescore() {
   model_.scores.reset();
+  model_.scores_error.clear();
+  if (!model_.clip) return;
   std::optional<RigMotion> rig;
   if (model_.rig_clip && model_.bone_map) rig = RigMotion{*model_.rig_clip, {model_.bone_map->rig_bone.begin(), model_.bone_map->rig_bone.end()}};
   auto scores = guarded([&] { return score_clip(*model_.project->detections(), model_.project->session(), *model_.clip, rig ? &*rig : nullptr); });
@@ -399,6 +473,12 @@ void AppController::set_contact(ContactOverride o) {
   after_command(model_.project->commands().execute(make_set_contact(model_.project->session(), o)));
 }
 
+void AppController::set_refine(bool on) {
+  action(std::string("set_refine ") + (on ? "1" : "0"));
+  if (!model_.project || refuse_if_busy()) return;
+  after_command(model_.project->commands().execute(make_set_refine(model_.project->session(), on)));
+}
+
 void AppController::undo() {
   action("undo");
   if (!model_.project || refuse_if_busy()) return;
@@ -417,6 +497,10 @@ void AppController::export_clip(std::string_view name) {
     model_.status = "nothing to export";
     return;
   }
+  if (model_.clip_stale) {
+    model_.status = std::string("the clip is out of date: ") + (model_.busy ? "wait for the bake" : "press Bake again");
+    return;
+  }
   if (name.empty() || name.front() == '.' || name.find_first_of("/\\") != std::string_view::npos)
     return report(make_error(Errc::invalid_argument, "export name must be a plain file name"));
   if (!model_.project->session().rig_path.empty() && !model_.rig_clip)
@@ -432,6 +516,7 @@ void AppController::export_clip(std::string_view name) {
 
 void AppController::open_chaos(const std::filesystem::path& file) {
   action("open_chaos " + file.string());
+  if (refuse_if_busy()) return;
   auto bytes = read_file(file);
   if (!bytes) return report(bytes.error());
   auto clip = decode_clip(*bytes);
@@ -451,16 +536,16 @@ void AppController::advance_playback(double dt_s) {
 
 void AppController::tick(double dt_s) {
   advance_playback(dt_s);
-  std::optional<Result<DetectionCache>> done;
+  std::optional<std::function<void()>> done;
   {
     std::lock_guard lock(slot_mutex_);
     done.swap(slot_);
   }
   if (done) {
     if (worker_.joinable()) worker_.join();
-    log(LogLevel::info, "job finished in " + std::to_string(seconds_since(job_started_)) + " s: " +
-                            (*done ? std::string("ok") : "failed: " + done->error().message));
-    apply_analysis(std::move(*done));
+    log(LogLevel::info, "job finished in " + std::to_string(seconds_since(job_started_)) + " s");
+    model_.busy = false;
+    (*done)();  // may start the next job
   }
   // Every status the user sees, once, as it changes.
   if (model_.status != logged_status_) {

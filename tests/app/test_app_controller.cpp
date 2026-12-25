@@ -301,3 +301,123 @@ TEST_CASE("scores follow the clip") {
   c.new_project(empty, CHAOS_DEMO_IMAGE);
   CHECK_FALSE(model.scores);
 }
+
+namespace {
+
+// A synthetic project, open and baked with Refine off.
+struct RefineBench {
+  fs::path dir;
+  AppModel model;
+  AppController c{model, kModels};
+  RefineBench(const char* name, double seconds) : dir(fs::temp_directory_path() / name) {
+    test::make_synthetic_project(dir, CHAOS_DEMO_IMAGE, test::synthetic_cache(seconds));
+    c.open_project(dir);
+    REQUIRE(model.clip);
+    REQUIRE_FALSE(model.busy);
+  }
+  void refine_and_cancel() {
+    c.set_refine(true);
+    REQUIRE(model.busy);
+    c.cancel_analysis();
+    tick_until_idle(model, c);
+  }
+};
+
+}  // namespace
+
+TEST_CASE("refine bakes on the worker and keeps the old clip meanwhile") {
+  RefineBench b("chaos_ctrl_refine", 1);
+  const Clip old = *b.model.clip;
+  b.c.set_refine(true);
+  CHECK(b.model.busy);
+  CHECK(b.model.clip_stale);
+  CHECK(*b.model.clip == old);
+  b.c.export_clip("early");
+  CHECK_FALSE(fs::exists(b.model.project->export_path("early")));
+  CHECK(b.model.status.find("out of date") != std::string::npos);
+  tick_until_idle(b.model, b.c);
+  INFO(b.model.status);
+  CHECK_FALSE(b.model.busy);
+  CHECK_FALSE(b.model.clip_stale);
+  CHECK(b.model.clip->meta.find("refine=1\n") != std::string::npos);
+  CHECK(b.model.status.starts_with("refined 1 of 1 shots"));
+  CHECK(b.model.scores);
+  b.c.export_clip("done");
+  CHECK(fs::exists(b.model.project->export_path("done")));
+}
+
+TEST_CASE("cancel keeps the refine edit, and bake again finishes it") {
+  RefineBench b("chaos_ctrl_refine_cancel", 1);
+  const Clip old = *b.model.clip;
+  b.refine_and_cancel();
+  CHECK(b.model.project->session().refine);
+  CHECK(b.model.clip_stale);
+  CHECK(*b.model.clip == old);
+  CHECK(b.model.status == "bake cancelled: the clip is out of date");
+  b.c.set_material_color("skin", {1, 0, 0});  // not a reason to start what the user just stopped
+  CHECK_FALSE(b.model.busy);
+  CHECK(b.model.clip_stale);
+  b.c.bake_again();
+  CHECK(b.model.busy);
+  tick_until_idle(b.model, b.c);
+  CHECK_FALSE(b.model.clip_stale);
+  CHECK(b.model.clip->meta.find("refine=1\n") != std::string::npos);
+}
+
+TEST_CASE("undo after a cancelled refine makes the old clip current") {
+  RefineBench b("chaos_ctrl_refine_undo", 1);
+  b.refine_and_cancel();
+  REQUIRE(b.model.clip_stale);
+  b.c.undo();
+  CHECK_FALSE(b.model.busy);
+  CHECK_FALSE(b.model.clip_stale);
+  b.c.export_clip("a");
+  CHECK(fs::exists(b.model.project->export_path("a")));
+}
+
+TEST_CASE("a material or rig edit does not refine again") {
+  RefineBench b("chaos_ctrl_refine_rig", 0.5);
+  b.c.set_refine(true);
+  tick_until_idle(b.model, b.c);
+  REQUIRE_FALSE(b.model.clip_stale);
+  const Clip baked = *b.model.clip;
+  b.c.set_material_color("skin", {1, 0, 0});
+  CHECK_FALSE(b.model.busy);
+  const fs::path fbx = fs::temp_directory_path() / "chaos_ctrl_refine_rig.fbx";
+  const std::string text = test::fbx_text(test::mixamo_fbx_nodes());
+  REQUIRE(write_file_atomic(fbx, std::span(reinterpret_cast<const std::byte*>(text.data()), text.size())).has_value());
+  b.c.load_rig(fbx);
+  CHECK_FALSE(b.model.busy);
+  CHECK(b.model.rig_clip);
+  CHECK(b.model.show_rig);
+  CHECK_FALSE(b.model.scores->rig.empty());
+  CHECK(*b.model.clip == baked);
+  b.c.set_hold_deg(9);  // but the solve reads this
+  CHECK(b.model.busy);
+  tick_until_idle(b.model, b.c);
+}
+
+TEST_CASE("another clip cannot be opened over a running refine, and a new project starts clean") {
+  RefineBench b("chaos_ctrl_refine_open", 0.5);
+  b.c.export_clip("a");
+  b.c.set_refine(true);
+  b.c.open_chaos(b.model.project->export_path("a"));
+  CHECK(b.model.status == "working: cancel it first");
+  b.c.cancel_analysis();
+  tick_until_idle(b.model, b.c);
+  REQUIRE(b.model.clip_stale);
+  b.c.open_chaos(b.model.project->export_path("a"));
+  CHECK_FALSE(b.model.clip_stale);
+  b.c.open_project(b.dir);  // saved with Refine on: opens with the panels live and bakes behind them
+  CHECK(b.model.busy);
+  CHECK_FALSE(b.model.clip);
+  tick_until_idle(b.model, b.c);
+  CHECK(b.model.clip);
+  CHECK_FALSE(b.model.clip_stale);
+}
+
+TEST_CASE("closing during a refined bake joins cleanly") {
+  RefineBench b("chaos_ctrl_refine_close", 1);
+  b.c.set_refine(true);
+  CHECK(b.model.busy);
+}

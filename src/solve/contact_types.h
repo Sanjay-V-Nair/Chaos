@@ -15,6 +15,7 @@ struct ContactOverride {
   Foot foot;
   std::uint32_t first, last;
   bool planted;
+  bool operator==(const ContactOverride&) const = default;
 };
 
 }  // namespace chaos

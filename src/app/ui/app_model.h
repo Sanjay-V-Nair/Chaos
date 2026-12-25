@@ -50,6 +50,7 @@ struct AppModel {
   std::unique_ptr<Project> project;
   std::optional<Clip> clip;  // what the viewport shows
   std::optional<ClipScores> scores;  // clip and rig_clip against the video; empty when there is no video behind them
+  bool clip_stale = false;           // the clip does not match the session: a bake is running or was cancelled
   std::string scores_error;          // why scores is empty, "" = nothing to score
   Playback playback;
   std::string status;  // last message for the status bar

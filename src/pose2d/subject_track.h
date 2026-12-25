@@ -13,6 +13,7 @@ namespace chaos {
 struct SubjectChoice {
   std::uint32_t frame;  // frame where the user picked the subject
   std::uint32_t index;  // detection index within that frame
+  bool operator==(const SubjectChoice&) const = default;
 };
 
 // Follows the chosen detection forward and backward. Within a shot, each frame takes the detection with

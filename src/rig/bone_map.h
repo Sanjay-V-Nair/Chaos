@@ -29,6 +29,7 @@ BoneMap map_bones(const Rig& rig);
 struct BoneFix {
   int bone = 0;
   std::string rig_name;
+  bool operator==(const BoneFix&) const = default;
 };
 
 // Applies fixes in order. A fixed rig bone is taken from any other canonical bone mapped to it. Any fix means the

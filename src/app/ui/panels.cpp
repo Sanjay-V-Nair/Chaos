@@ -127,6 +127,10 @@ void Panels::project_panel(const AppModel& model, AppController& controller) {
     ImGui::SameLine();
     ImGui::ProgressBar(model.progress.fraction.load());
   }
+  if (model.clip_stale && !model.busy) {
+    if (ImGui::Button("Bake again")) controller.bake_again();
+    ImGui::SetItemTooltip("The clip does not match the settings: its last bake was cancelled.");
+  }
   if (ImGui::Button("Undo")) controller.undo();
   ImGui::SameLine();
   if (ImGui::Button("Redo")) controller.redo();
@@ -158,6 +162,9 @@ void Panels::subject_panel(const AppModel& model, AppController& controller) {
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("Bones that only sway less than this are held still.\nWider for poorly seen bones. 0 = off.");
     if (ImGui::IsItemDeactivatedAfterEdit()) controller.set_hold_deg(hold_deg_);
+    bool refine = model.project->session().refine;
+    if (ImGui::Checkbox("Refine", &refine)) controller.set_refine(refine);
+    ImGui::SetItemTooltip("Moves the pose onto the body seen in the video.\nKept only where the match improves.");
   } else {
     ImGui::TextDisabled("Analyse a video first");
   }
@@ -347,7 +354,7 @@ void Panels::contacts_panel(const AppModel& model, AppController& controller) {
 void Panels::rig_panel(const AppModel& model, AppController& controller) {
   ImGui::Begin("Rig");
   ImGui::InputText("FBX", rig_path_.data(), rig_path_.size());
-  ImGui::BeginDisabled(!model.clip || !model.project);
+  ImGui::BeginDisabled(!model.clip || !model.project || model.clip_stale);
   if (ImGui::Button("Load rig")) controller.load_rig(rig_path_.data());
   ImGui::EndDisabled();
   if (!model.rig || !model.bone_map) {

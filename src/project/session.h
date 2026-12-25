@@ -25,6 +25,7 @@ inline constexpr float kMaxSubjectHeight = 2.5f;
 struct SubjectBox {
   std::uint32_t frame;
   std::array<float, 4> box;
+  bool operator==(const SubjectBox&) const = default;
 };
 
 // The user's change to one FBX material, for the viewport preview only.
@@ -32,6 +33,7 @@ struct MaterialOverride {
   std::string material;
   std::optional<std::string> texture;  // image path; "" = no texture
   std::optional<Vec3> color;           // base colour, each 0..1
+  bool operator==(const MaterialOverride&) const = default;
 };
 
 struct SessionModel {
@@ -45,6 +47,7 @@ struct SessionModel {
   std::string rig_path;                   // the user's FBX rig; empty = none
   std::vector<BoneFix> bone_fixes;        // corrections to the automatic bone map, one per canonical bone
   std::vector<MaterialOverride> material_overrides;  // one per material, of the session's rig
+  bool operator==(const SessionModel&) const = default;
 };
 
 // "set_subject_height", params e.g. "1.82"

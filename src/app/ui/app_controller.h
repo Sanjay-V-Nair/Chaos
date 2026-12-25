@@ -4,6 +4,7 @@
 #include "media/video_decoder.h"
 #include "pose2d/pose_estimator.h"
 #include "pose2d/subject_track.h"
+#include "project/analyze.h"
 #include "solve/contact_types.h"
 
 #include <chrono>
@@ -41,6 +42,8 @@ class AppController {
   void set_subject_height(float metres);  // command, then re-bake
   void set_hold_deg(float deg);           // command, then re-bake
   void set_contact(ContactOverride o);    // command, then re-bake
+  void set_refine(bool on);               // command, then re-bake
+  void bake_again();                      // the bake the session needs, after a cancelled one
   void load_rig(const std::filesystem::path& fbx);  // set_rig command, then re-bake; shows the rig
   void map_bone(int canonical, std::string rig_name);  // map_bone command ("" = unmapped), then re-bake
   void set_show_rig(bool on) {
@@ -70,22 +73,33 @@ class AppController {
   void report(const Error& e);  // status line and the error log
   void action(std::string_view what);  // logs one user action
   void after_command(const Result<void>& r);
-  void rebake();
+  void rebake();  // whatever the session needs: the rig only, or a solve (on the worker with Refine on)
+  void start_refined_bake();
+  void apply_bake(Result<Bake> result, SessionModel solved);  // solved: the inputs it was baked from
+  void forget_bake();                     // the baked clip no longer counts as this session's
+  void refresh_outputs();                 // rig clip, scores and subject warning for the current clip
+  void say_after_bake(std::string text);  // instead of "saved", or once the bake that just started ends
   void rescore();     // clip and rig_clip against the cached video analysis → model.scores
   void drop_clip();   // no clip, no scores, playback at the start
   void rebake_rig();  // session rig → model.rig, bone_map, rig_clip (cleared without a rig)
   void load_rig_mesh();     // model.rig → rig_mesh and texture_candidates, when the rig file changed
   void refresh_materials();  // session overrides + texture search → materials, textures
   void apply_analysis(Result<DetectionCache> result);
+  // Runs on the worker; the step it returns runs on the main thread, in tick().
+  using Work = std::function<std::function<void()>()>;
+  void start_work(std::string status, Work work);
   using Job = std::function<Result<DetectionCache>(PoseEstimator&, BodyEstimator&)>;
-  void start_job(std::string status, Job job);
+  void start_job(std::string status, Job job);  // loads the networks, then runs the job
   void advance_playback(double dt_s);
 
   AppModel& model_;
   PoseModelPaths models_;
   std::thread worker_;
   std::mutex slot_mutex_;
-  std::optional<Result<DetectionCache>> slot_;  // worker → main thread, guarded by slot_mutex_
+  std::optional<std::function<void()>> slot_;  // worker → main thread, guarded by slot_mutex_
+  std::optional<SessionModel> baked_;      // solve inputs of model.clip, see solve_inputs()
+  std::optional<SessionModel> cancelled_;  // solve inputs whose bake the user stopped: not started again by itself
+  std::string after_bake_;                 // said once the running bake ends
   bool box_job_ = false;                         // the running job tracks drawn boxes
   std::unique_ptr<VideoDecoder> still_decoder_;  // video view; next() yields frame still_next_
   std::uint32_t still_next_ = 0;
