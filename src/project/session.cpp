@@ -219,6 +219,23 @@ class SetFullBody : public Command {
   bool new_, old_ = false;
 };
 
+class SetRefine : public Command {
+ public:
+  SetRefine(SessionModel& m, bool on) : m_(m), new_(on) {}
+  std::string_view name() const override { return "set_refine"; }
+  std::string params() const override { return new_ ? "1" : "0"; }
+  Result<void> apply() override {
+    old_ = m_.refine;
+    m_.refine = new_;
+    return {};
+  }
+  void revert() override { m_.refine = old_; }
+
+ private:
+  SessionModel& m_;
+  bool new_, old_ = false;
+};
+
 class SetHoldDeg : public Command {
  public:
   SetHoldDeg(SessionModel& m, float deg) : m_(m), new_(deg) {}
@@ -294,6 +311,7 @@ std::optional<std::array<float, 4>> box_at(std::span<const SubjectBox> keys, std
 }
 
 std::unique_ptr<Command> make_set_full_body(SessionModel& m, bool on) { return std::make_unique<SetFullBody>(m, on); }
+std::unique_ptr<Command> make_set_refine(SessionModel& m, bool on) { return std::make_unique<SetRefine>(m, on); }
 std::unique_ptr<Command> make_set_hold_deg(SessionModel& m, float deg) { return std::make_unique<SetHoldDeg>(m, deg); }
 
 std::unique_ptr<Command> make_set_contact(SessionModel& m, ContactOverride o) {
@@ -393,6 +411,10 @@ CommandRegistry make_session_registry(SessionModel& m) {
   reg.add("set_full_body", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
     if (params != "0" && params != "1") return bad("set_full_body", params);
     return make_set_full_body(m, params == "1");
+  });
+  reg.add("set_refine", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
+    if (params != "0" && params != "1") return bad("set_refine", params);
+    return make_set_refine(m, params == "1");
   });
   reg.add("set_hold_deg", [&m](std::string_view params) -> Result<std::unique_ptr<Command>> {
     float v = 0;

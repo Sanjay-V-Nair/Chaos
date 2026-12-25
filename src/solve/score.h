@@ -40,6 +40,10 @@ struct ClipScores {
   std::vector<std::optional<RigScore>> rig;      // empty without a rig
 };
 
+// 2D distance of every seen joint from the posed one, % of the box side, with the camera offset fitted to this frame.
+// Empty when the subject is not seen or fewer than four joints are.
+std::vector<float> joint_errors_pct(const std::array<Vec3, kBoneCount>& joints, const Camera& cam, const FrameView& view);
+
 // A frame needs four seen, mapped joints. cuts: ascending frames where a shot starts.
 std::vector<std::optional<VideoScore>> score_video(std::span<const PosedFrame> frames, const Contacts& contacts,
                                                    std::span<const int> cuts, const Camera& cam,

@@ -41,6 +41,7 @@ struct SessionModel {
   bool full_body = false;  // false: only bones seen in the video move; true: unseen parts keep the network's guess
   std::vector<SubjectBox> subject_boxes;  // sorted by frame, at most one per frame
   float hold_deg = kHoldDeg;              // 0..kMaxHoldDeg; 0 turns holding still bones off
+  bool refine = false;                    // move the solved pose onto the 2D joints, see SolveSettings
   std::string rig_path;                   // the user's FBX rig; empty = none
   std::vector<BoneFix> bone_fixes;        // corrections to the automatic bone map, one per canonical bone
   std::vector<MaterialOverride> material_overrides;  // one per material, of the session's rig
@@ -58,6 +59,8 @@ std::unique_ptr<Command> make_set_contact(SessionModel& m, ContactOverride o);
 std::unique_ptr<Command> make_set_full_body(SessionModel& m, bool on);
 // "set_hold_deg", params e.g. "6"; 0..kMaxHoldDeg
 std::unique_ptr<Command> make_set_hold_deg(SessionModel& m, float deg);
+// "set_refine", params "0" or "1"
+std::unique_ptr<Command> make_set_refine(SessionModel& m, bool on);
 // "set_rig", params: the FBX path (may hold spaces; empty clears). Clears the bone fixes and material overrides,
 // which belong to a rig.
 std::unique_ptr<Command> make_set_rig(SessionModel& m, std::string path);

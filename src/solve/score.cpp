@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <numeric>
 
 namespace chaos {
 namespace {
@@ -23,10 +24,6 @@ constexpr std::array<size_t, 4> kHinges{1, 4, 7, 11};  // the joint in the middl
 float angle_deg(Vec3 a, Vec3 b) { return std::acos(std::clamp(dot(normalize(a), normalize(b)), -1.0f, 1.0f)) * kToDeg; }
 
 float match_of(float value, float zero_at) { return std::clamp(100 * (1 - value / zero_at), 0.0f, 100.0f); }
-
-int seen_count(const FrameView& v) {
-  return static_cast<int>(std::ranges::count_if(v.joints, [](const SeenJoint& s) { return s.score > 0; }));
-}
 
 // Horizontal distance of each planted ankle from where its run started, metres; 0 for a free foot.
 std::vector<std::array<float, 2>> foot_slides(std::span<const PosedFrame> frames, const Contacts& contacts,
@@ -133,18 +130,6 @@ float hinge_bend_deg(const Joints& j, const FrameView& v) {
   return mean_or_unknown(sum, n);
 }
 
-std::optional<float> error_px(const Joints& j, const Camera& cam, const FrameView& v) {
-  const auto t = fit_translation(cam, j, v);
-  if (!t) return std::nullopt;
-  double sum = 0;
-  for (size_t i = 0; i < v.joints.size(); ++i) {
-    if (v.joints[i].score <= 0) continue;
-    const auto px = project(cam, j[kScoredBones[i]], *t);
-    sum += std::hypot(px[0] - v.joints[i].u, px[1] - v.joints[i].v);
-  }
-  return static_cast<float>(sum / seen_count(v));
-}
-
 // Limb directions in the image; each limb weighs as much as the detected limb is long.
 std::optional<float> image_direction_deg(const Joints& j, const Camera& cam, const FrameView& v) {
   const auto t = fit_translation(cam, j, v);
@@ -165,6 +150,18 @@ std::optional<float> image_direction_deg(const Joints& j, const Camera& cam, con
 
 }  // namespace
 
+std::vector<float> joint_errors_pct(const Joints& j, const Camera& cam, const FrameView& v) {
+  const auto t = v.box_side > 0 ? fit_translation(cam, j, v) : std::nullopt;
+  std::vector<float> out;
+  if (!t) return out;
+  for (size_t i = 0; i < v.joints.size(); ++i) {
+    if (v.joints[i].score <= 0) continue;
+    const auto px = project(cam, j[kScoredBones[i]], *t);
+    out.push_back(100 * static_cast<float>(std::hypot(px[0] - v.joints[i].u, px[1] - v.joints[i].v)) / v.box_side);
+  }
+  return out;
+}
+
 std::vector<std::optional<VideoScore>> score_video(std::span<const PosedFrame> frames, const Contacts& contacts,
                                                    std::span<const int> cuts, const Camera& cam,
                                                    std::span<const FrameView> views) {
@@ -172,12 +169,11 @@ std::vector<std::optional<VideoScore>> score_video(std::span<const PosedFrame> f
   std::vector<std::optional<VideoScore>> out(frames.size());
   for (size_t f = 0; f < frames.size() && f < views.size(); ++f) {
     const FrameView& v = views[f];
-    if (!(v.box_side > 0)) continue;
     const Joints& j = frames[f].joints;
-    const auto err = error_px(j, cam, v);
-    if (!err) continue;
-    const float pct = 100 * *err / v.box_side;
-    out[f] = VideoScore{match_of(pct, kZeroMatchErrPct), *err, pct, v.has_3d ? position_cm(j, v) : -1,
+    const auto errors = joint_errors_pct(j, cam, v);
+    if (errors.empty()) continue;
+    const float pct = std::accumulate(errors.begin(), errors.end(), 0.0f) / static_cast<float>(errors.size());
+    out[f] = VideoScore{match_of(pct, kZeroMatchErrPct), pct * v.box_side / 100, pct, v.has_3d ? position_cm(j, v) : -1,
                         v.has_3d ? limb_direction_deg(j, v) : -1, v.has_3d ? hinge_bend_deg(j, v) : -1,
                         std::max(slides[f][0], slides[f][1]) <= kHoldRadiusM};
   }

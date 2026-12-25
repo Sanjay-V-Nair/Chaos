@@ -47,3 +47,19 @@ TEST_CASE("score_clip says when there is too little to find the camera") {
   REQUIRE_FALSE(scores);
   CHECK(scores.error().message == "too few points to find the camera");
 }
+
+TEST_CASE("a refined bake is deterministic, and refine off only adds a meta line") {
+  const auto cache = test::synthetic_cache(1);
+  SessionModel s;
+  const auto off = bake_session(cache, s);
+  REQUIRE(off);
+  CHECK(off->refine.shots == 0);
+  CHECK(off->clip.meta.ends_with("refine=0\n"));
+  s.refine = true;
+  const auto a = bake_session(cache, s), b = bake_session(cache, s);
+  REQUIRE(a);
+  REQUIRE(b);
+  CHECK(a->clip == b->clip);
+  CHECK(a->refine.shots == 1);
+  CHECK(a->clip.meta.ends_with("refine=1\n"));
+}

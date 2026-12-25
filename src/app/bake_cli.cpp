@@ -26,7 +26,7 @@ int fail(const Error& e) {
 }
 
 int usage() {
-  std::fprintf(stderr, "error: invalid_argument: usage: chaos_app --bake <video> <project_dir> <out.chaos> [--subject <index>] [--height <m>] [--full-body 0|1] [--hold-deg 0..20] [--deep 1] [--box <frame>,<x1>,<y1>,<x2>,<y2>]... [--rig <file.fbx>]\n");
+  std::fprintf(stderr, "error: invalid_argument: usage: chaos_app --bake <video> <project_dir> <out.chaos> [--subject <index>] [--height <m>] [--full-body 0|1] [--hold-deg 0..20] [--refine 0|1] [--deep 1] [--box <frame>,<x1>,<y1>,<x2>,<y2>]... [--rig <file.fbx>]\n");
   return 1;
 }
 
@@ -102,6 +102,7 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
   std::optional<float> height;
   std::optional<std::uint32_t> full_body;
   std::optional<float> hold_deg;
+  std::optional<std::uint32_t> refine;
   bool deep = false;
   std::optional<fs::path> rig;
   std::vector<std::string> boxes;  // "<frame> <x1> <y1> <x2> <y2>", the add_subject_box params
@@ -111,6 +112,7 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
     if (flag == "--height" && (height = parse<float>(value))) continue;
     if (flag == "--full-body" && (full_body = parse<std::uint32_t>(value)) && *full_body <= 1) continue;
     if (flag == "--hold-deg" && (hold_deg = parse<float>(value))) continue;
+    if (flag == "--refine" && (refine = parse<std::uint32_t>(value)) && *refine <= 1) continue;
     if (flag == "--deep" && value == "1") {
       deep = true;
       continue;
@@ -142,6 +144,8 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
     if (auto r = p.commands().execute(make_set_rig(p.session(), rig->string())); !r) return fail(r.error());
   if (hold_deg)
     if (auto r = p.commands().execute(make_set_hold_deg(p.session(), *hold_deg)); !r) return fail(r.error());
+  if (refine)
+    if (auto r = p.commands().execute(make_set_refine(p.session(), *refine == 1)); !r) return fail(r.error());
   if (subject) {
     const auto& frames = p.detections()->frames;
     std::uint32_t first = 0;
@@ -168,8 +172,11 @@ int run_bake(int argc, char** argv, const PoseModelPaths& models) {
     if (auto r = p.commands().execute(make_select_subject(p.session(), first)); !r) return fail(r.error());
   }
 
-  auto clip = bake_clip(*p.detections(), p.session());
-  if (!clip) return fail(clip.error());
+  auto bake = bake_session(*p.detections(), p.session());
+  if (!bake) return fail(bake.error());
+  const Clip* clip = &bake->clip;
+  if (const RefineReport& r = bake->refine; r.shots > 0)
+    std::printf("refine: kept %d of %d shots%s%s\n", r.kept, r.shots, r.note.empty() ? "" : ": ", r.note.c_str());
   if (auto w = still_subject_warning(*p.detections(), p.session()); !w.empty()) std::printf("warning: %s\n", w.c_str());
   auto rig_motion = bake_rig(*clip, p.session());
   if (!rig_motion) return fail(rig_motion.error());

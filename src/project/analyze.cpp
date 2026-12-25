@@ -106,7 +106,7 @@ Result<std::vector<std::optional<Pose2D>>> session_track(const DetectionCache& c
   return track_subject(cache.frames, choice, cache.cuts);
 }
 
-Result<SolvedClip> solve_session(const DetectionCache& cache, const SessionModel& session) {
+Result<SolvedClip> solve_session(const DetectionCache& cache, const SessionModel& session, const SolveHooks& hooks) {
   auto track = session_track(cache, session);
   if (!track) return std::unexpected(track.error());
   SolveSettings settings;
@@ -114,11 +114,19 @@ Result<SolvedClip> solve_session(const DetectionCache& cache, const SessionModel
   settings.contact_overrides = session.contact_overrides;
   settings.full_body = session.full_body;
   settings.hold_deg = session.hold_deg;
+  settings.refine = session.refine;
+  settings.hooks = hooks;
   return solve_clip(cache.times, *track, cache.cuts, settings);
 }
 
 Result<Clip> bake_clip(const DetectionCache& cache, const SessionModel& session) {
-  auto solved = solve_session(cache, session);
+  auto bake = bake_session(cache, session);
+  if (!bake) return std::unexpected(bake.error());
+  return std::move(bake->clip);
+}
+
+Result<Bake> bake_session(const DetectionCache& cache, const SessionModel& session, const SolveHooks& hooks) {
+  auto solved = solve_session(cache, session, hooks);
   if (!solved) return std::unexpected(solved.error());
   const BodyAnim& anim = solved->anim;
 
@@ -140,8 +148,8 @@ Result<Clip> bake_clip(const DetectionCache& cache, const SessionModel& session)
   auto [hold_end, hold_ec] = std::to_chars(hold, hold + sizeof(hold), session.hold_deg);
   clip.meta = "tool=chaos-engine 0.1\nsource_hash=" + cache.source_hash + "\nsubject_height=" +
               std::string(height, end) + "\nrate_hz=" + std::to_string(std::lround(anim.rate_hz)) + "\nsolver=phase2b\nbody=" +
-              (session.full_body ? "full" : "visible") + "\nhold_deg=" + std::string(hold, hold_end) + "\n";
-  return clip;
+              (session.full_body ? "full" : "visible") + "\nhold_deg=" + std::string(hold, hold_end) + "\nrefine=" + (session.refine ? "1" : "0") + "\n";
+  return Bake{std::move(clip), std::move(solved->refine)};
 }
 
 namespace {

@@ -31,8 +31,14 @@ Result<DetectionCache> analyze_video(const std::filesystem::path& video, const s
 // The subject's detection per source frame: the session's subject, else auto_subject.
 Result<std::vector<std::optional<Pose2D>>> session_track(const DetectionCache& cache, const SessionModel& session);
 // session_track → solve_clip (session height, contact overrides).
-Result<SolvedClip> solve_session(const DetectionCache& cache, const SessionModel& session);
+Result<SolvedClip> solve_session(const DetectionCache& cache, const SessionModel& session, const SolveHooks& hooks = {});
 // solve_session → Clip with the canonical skeleton.
+struct Bake {
+  Clip clip;
+  RefineReport refine;
+};
+Result<Bake> bake_session(const DetectionCache& cache, const SessionModel& session, const SolveHooks& hooks = {});
+// bake_session's clip.
 Result<Clip> bake_clip(const DetectionCache& cache, const SessionModel& session);
 // The canonical clip on the session's rig (load_fbx → map_bones → apply_fixes → retarget); nullopt without a rig.
 Result<std::optional<RigMotion>> bake_rig(const Clip& canonical, const SessionModel& session);

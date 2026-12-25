@@ -209,3 +209,19 @@ TEST_CASE("material names that cannot be logged are refused", "[session]") {
   CHECK(stack.log().empty());
   CHECK(m.material_overrides.empty());
 }
+
+TEST_CASE("set_refine round-trips through the command log") {
+  chaos::SessionModel m;
+  chaos::CommandStack stack;
+  CHECK_FALSE(m.refine);
+  REQUIRE(stack.execute(chaos::make_set_refine(m, true)).has_value());
+  CHECK(m.refine);
+  CHECK(stack.log().back() == "exec\tset_refine\t1");
+  REQUIRE(stack.undo().has_value());
+  CHECK_FALSE(m.refine);
+  REQUIRE(stack.redo().has_value());
+  CHECK(m.refine);
+  auto reg = chaos::make_session_registry(m);
+  CHECK(reg.make("set_refine", "0").has_value());
+  for (const char* p : {"2", "", "on"}) CHECK(reg.make("set_refine", p).error().code == chaos::Errc::invalid_argument);
+}

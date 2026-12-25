@@ -1,10 +1,13 @@
 #include "solve/solve_clip.h"
 
 #include "solve/foot_lock.h"
+#include "solve/kinematics.h"
 #include "solve/learned_lift.h"
+#include "solve/score.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <numbers>
 
 namespace chaos {
@@ -108,6 +111,100 @@ void hold_still_bones(BodyAnim& a, float hold_deg) {
   }
 }
 
+namespace {
+
+constexpr float kJitterRise = 0.10f, kJitterFloorDeg = 0.1f, kSkateRiseM = 0.002f;
+
+BodyAnim shot_of(const BodyAnim& a, FrameRange r) {
+  const auto from = static_cast<std::ptrdiff_t>(r.first), to = static_cast<std::ptrdiff_t>(r.last) + 1;
+  BodyAnim s;
+  s.rate_hz = a.rate_hz;
+  s.skel = a.skel;
+  s.root.assign(a.root.begin() + from, a.root.begin() + to);
+  s.local.assign(a.local.begin() + from, a.local.begin() + to);
+  s.confidence.assign(a.confidence.begin() + from, a.confidence.begin() + to);
+  return s;
+}
+
+float median_error_pct(const BodyAnim& shot, const Camera& cam, std::span<const FrameView> views) {
+  std::vector<float> all;
+  for (size_t f = 0; f < shot.local.size(); ++f) {
+    const auto e = joint_errors_pct(forward_kinematics(shot.skel, shot.root[f], shot.local[f]), cam, views[f]);
+    all.insert(all.end(), e.begin(), e.end());
+  }
+  if (all.empty()) return 0;
+  const auto mid = all.begin() + static_cast<std::ptrdiff_t>(all.size() / 2);
+  std::nth_element(all.begin(), mid, all.end());
+  return *mid;
+}
+
+ShotQuality quality(const BodyAnim& shot, const Contacts& contacts, const Camera& cam, std::span<const FrameView> views) {
+  const SolveMetrics m = measure({shot, contacts, false, {}});
+  return {median_error_pct(shot, cam, views), m.jitter_p95_deg, m.foot_skate_m, m.flips};
+}
+
+std::vector<FrameRange> shots_of(const BodyAnim& a) {
+  std::vector<FrameRange> out{{0, a.local.size() - 1}};
+  for (int c : a.cuts) {
+    const auto first = static_cast<size_t>(c);
+    if (first <= out.back().first || first >= a.local.size()) continue;
+    out.back().last = first - 1;
+    out.push_back({first, a.local.size() - 1});
+  }
+  return out;
+}
+
+std::string failed_limits(const ShotQuality& before, const ShotQuality& after) {
+  char s[160];
+  std::snprintf(s, sizeof s, "no better: 2D error %.2f to %.2f%%, jitter %.2f to %.2f deg, foot slide %.1f to %.1f mm, flips %d to %d", before.err_pct,
+                after.err_pct, before.jitter_p95_deg, after.jitter_p95_deg, before.skate_m * 1000, after.skate_m * 1000, before.flips, after.flips);
+  return s;
+}
+
+// Refines one shot of `anim` in place when that makes it better; the text says why not. An error only on cancel.
+Result<std::string> refine_in_place(BodyAnim& anim, const Contacts& contacts, const Camera& cam, std::span<const FrameView> views,
+                                    FrameRange shot, float height_m, const SolveHooks& hooks) {
+  auto refined = refine_shot(anim, contacts, cam, views, shot, hooks);
+  if (!refined && refined.error().code == Errc::cancelled) return std::unexpected(refined.error());
+  if (!refined) return refined.error().message;
+  const auto from = static_cast<std::ptrdiff_t>(shot.first);
+  const Contacts planted(contacts.begin() + from, contacts.begin() + from + static_cast<std::ptrdiff_t>(shot.size()));
+  const BodyAnim after = lock_feet(*refined, planted, height_m);
+  const auto seen = views.subspan(shot.first, shot.size());
+  const ShotQuality was = quality(shot_of(anim, shot), planted, cam, seen), now = quality(after, planted, cam, seen);
+  if (!keep_refined(was, now)) return failed_limits(was, now);
+  std::copy(after.local.begin(), after.local.end(), anim.local.begin() + from);
+  std::copy(after.root.begin(), after.root.end(), anim.root.begin() + from);
+  return std::string();
+}
+
+// Refines every shot that gets better.
+Result<RefineReport> refine_shots(BodyAnim& anim, const Contacts& contacts, std::span<const double> times,
+                                  std::span<const std::optional<Pose2D>> track, std::span<const int> cuts, const SolveSettings& s) {
+  const auto shots = shots_of(anim);
+  RefineReport report{static_cast<int>(shots.size()), 0, ""};
+  if (s.hooks.cancel && *s.hooks.cancel) return std::unexpected(make_error(Errc::cancelled, "bake cancelled"));
+  const auto cam = fit_camera(track);
+  if (!cam) {
+    report.note = cam.error().message;
+    return report;
+  }
+  const auto views = observe(times, track, cuts, {anim.rate_hz, anim.start_s, anim.local.size()});
+  const auto frames = static_cast<float>(anim.local.size());
+  for (size_t i = 0; i < shots.size(); ++i) {
+    SolveHooks share = s.hooks;
+    share.from = static_cast<float>(shots[i].first) / frames;
+    share.to = static_cast<float>(shots[i].last + 1) / frames;
+    const auto why_not = refine_in_place(anim, contacts, *cam, views, shots[i], s.height_m, share);
+    if (!why_not) return std::unexpected(why_not.error());
+    if (why_not->empty()) ++report.kept;
+    else report.note += (report.note.empty() ? "shot " : "; shot ") + std::to_string(i + 1) + " " + *why_not;
+  }
+  return report;
+}
+
+}  // namespace
+
 Result<SolvedClip> solve_clip(std::span<const double> times, std::span<const std::optional<Pose2D>> track,
                               std::span<const int> cuts, const SolveSettings& s) {
   auto lifted = learned_lift(times, track, cuts, s.height_m);
@@ -124,8 +221,20 @@ Result<SolvedClip> solve_clip(std::span<const double> times, std::span<const std
   for (const auto& o : s.contact_overrides)  // the user's "Plant" wins over unseen feet
     for (size_t f = o.first; o.planted && f <= o.last && f < contacts.size(); ++f) contacts[f] |= 1u << static_cast<int>(o.foot);
   BodyAnim locked = lock_feet(*anim, contacts, s.height_m);
+  RefineReport report;
+  if (s.refine) {
+    auto r = refine_shots(locked, contacts, times, track, cuts, s);
+    if (!r) return std::unexpected(r.error());
+    report = std::move(*r);
+  }
   if (!s.full_body) rest_unseen_bones(locked);
-  return SolvedClip{std::move(locked), std::move(contacts), camera_moving(track, cuts)};
+  return SolvedClip{std::move(locked), std::move(contacts), camera_moving(track, cuts), std::move(report)};
+}
+
+bool keep_refined(const ShotQuality& before, const ShotQuality& after) {
+  return after.err_pct < before.err_pct &&
+         after.jitter_p95_deg <= before.jitter_p95_deg + std::max(kJitterRise * before.jitter_p95_deg, kJitterFloorDeg) &&
+         after.skate_m <= before.skate_m + kSkateRiseM && after.flips <= before.flips;
 }
 
 SolveMetrics measure(const SolvedClip& clip) {

@@ -6,6 +6,7 @@
 #include "core/error.h"
 #include "pose2d/pose_types.h"
 #include "solve/contacts.h"
+#include "solve/refine.h"
 #include "solve/rotations.h"
 
 #include <optional>
@@ -25,12 +26,20 @@ struct SolveSettings {
   // fades to the rest pose with confidence 0, and a foot plants only while ankle and toes are seen.
   bool full_body = false;
   float hold_deg = kHoldDeg;  // see hold_still_bones; 0 turns holding off
+  bool refine = false;  // move each shot onto the 2D joints (solve/refine.h) and keep it where keep_refined says so
+  SolveHooks hooks;     // for refine, the slow part; cancel makes solve_clip return Errc::cancelled
+};
+
+struct RefineReport {
+  int shots = 0, kept = 0;  // 0 shots: refine is off
+  std::string note;         // why shots stayed unrefined; "" when all were kept
 };
 
 struct SolvedClip {
   BodyAnim anim;
   Contacts contacts;
   bool camera_moving = false;
+  RefineReport refine;
 };
 
 struct SolveMetrics {
@@ -44,6 +53,16 @@ struct SolveMetrics {
 Result<SolvedClip> solve_clip(std::span<const double> times, std::span<const std::optional<Pose2D>> track,
                               std::span<const int> cuts, const SolveSettings& settings);
 SolveMetrics measure(const SolvedClip& clip);
+
+// What refining may not make worse, over one shot.
+struct ShotQuality {
+  float err_pct;  // median 2D error over the seen joints, % of the box side
+  float jitter_p95_deg, skate_m;
+  int flips;
+};
+// True when the 2D error falls, jitter rises by at most 10% (or 0.1°, so near-still shots are not rejected), foot
+// skate by at most 2 mm, and flips do not rise.
+bool keep_refined(const ShotQuality& before, const ShotQuality& after);
 
 // Holds a bone on one pose where it only sways: a run of at least a third of a second (within one shot) whose
 // frames stay within hold_deg / confidence (confidence clamped to 0.25..1) of the run's mean and whose two halves
