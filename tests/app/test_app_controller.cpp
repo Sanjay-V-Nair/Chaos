@@ -448,3 +448,25 @@ TEST_CASE("auto-tune is one undoable step, and none when the value is already be
   CHECK(b.model.project->session().hold_deg == 20);
   CHECK_FALSE(b.model.clip_stale);
 }
+
+TEST_CASE("a rig that needs its mapping checked does not hide what refine and auto-tune did") {
+  RefineBench b("chaos_ctrl_refine_status", 1);
+  auto nodes = test::mixamo_fbx_nodes();
+  for (std::size_t i = 0; i < nodes.size(); ++i) nodes[i].name = "joint" + std::to_string(i + 1);  // matched by shape only
+  const fs::path fbx = fs::temp_directory_path() / "chaos_ctrl_refine_status.fbx";
+  const std::string text = test::fbx_text(nodes);
+  REQUIRE(write_file_atomic(fbx, std::span(reinterpret_cast<const std::byte*>(text.data()), text.size())).has_value());
+  b.c.load_rig(fbx);
+  const std::string check = "check the bone mapping in the Rig panel";
+  REQUIRE(b.model.status == check);
+  b.c.set_refine(true);
+  tick_until_idle(b.model, b.c);
+  CHECK(b.model.status == "refined 1 of 1 shots; " + check);
+  b.c.undo();
+  CHECK(b.model.status == check);
+  b.c.set_hold_deg(20);
+  b.c.auto_tune();
+  tick_until_idle(b.model, b.c);
+  CHECK(b.model.status.starts_with("auto-tune: Hold still set to "));
+  CHECK(b.model.status.ends_with("; " + check));
+}

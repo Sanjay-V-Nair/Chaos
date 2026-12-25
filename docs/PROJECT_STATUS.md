@@ -1,6 +1,6 @@
 # Chaos Engine: project status
 
-Last updated: 2026-12-12. Branch `main` (pushed), latest commit `36fcf8d`.
+Last updated: 2026-12-25. Phase 4c is on local branch `phase4c-similarity`; local `main` is ahead of `origin/main`. Neither is pushed.
 
 This file is the hand-off summary: what is built, what was learned, what is still wrong. The binding design is
 `docs/superpowers/specs/2026-12-08-chaos-engine-design.md` (§15 lists the phases); the long-form explainer is
@@ -21,8 +21,8 @@ Pipeline: decode (FFmpeg) → person boxes (YOLOX, HumanArt) → 2D joints (RTMP
 - Tests: `ctest --preset debug`. Run them **serially**: `-j8` makes macOS lose the Metal compiler service
   (`Unable to reach MTLCompilerService`) and model tests fail.
 - App: `build/release/src/app/chaos_app` (window). CLI:
-  - `chaos_app --eval <video> <project_dir> [--height m] [--deep 1]` prints frames, skate, flips, jitter p95, shots, camera_moving.
-  - `chaos_app --bake <video> <project_dir> <out.chaos> [--subject i] [--height m] [--full-body 0|1] [--hold-deg 0..20] [--deep 1] [--box f,x1,y1,x2,y2]... [--rig file.fbx]`
+  - `chaos_app --eval <video> <project_dir> [--height m] [--deep 1]` prints frames, skate, flips, jitter p95, shots, camera_moving, then video_match, err_pct and, with a rig, rig_match.
+  - `chaos_app --bake <video> <project_dir> <out.chaos> [--subject i] [--height m] [--full-body 0|1] [--hold-deg 0..20] [--refine 0|1] [--deep 1] [--box f,x1,y1,x2,y2]... [--rig file.fbx]`
 - Models download at configure time into `.models/` (git-ignored; SAM 3D Body is about 3 GB).
 - Sample clips: `SampleTests/test.mp4` (clean, the reference "good" clip), `SampleTests/BlackWidowTrim.mov`
   (inverted landing, hard), `SampleTests/test.mov` (Iron Man hover, flip, landing; hard).
@@ -39,7 +39,7 @@ Pipeline: decode (FFmpeg) → person boxes (YOLOX, HumanArt) → 2D joints (RTMP
 | 3 Codec | Done (2026-12-11, branch `phase3-codec`) | Codec v1, ACL comparison, reader fuzzing. Gate met: 0.01 cm on 5 CMU and 4 own clips, 1.00–1.03× ACL size on CMU |
 | 4a Rig | Built (2026-12-11, branch `phase4a-rig`); in-app check pending | FBX import (ufbx), bone mapping with fixes as commands, retarget, `RIGS` chunk, `--rig`, Rig panel. Gate rig `Main_Rig.fbx` (AdvancedSkeleton, 77 bones): 22/22 mapped, flagged for review (upper arms matched by shape); needed the parent/child swap fix |
 | 4b Rig view | Built (2026-12-15), merged to local `main` 2026-12-25; look not yet confirmed by the owner | Skinned textured mesh in the viewport (CPU skinning, ImageIO textures found by file name under the FBX folder), Materials window with `set_material_texture` / `set_material_color`, Mesh toggle, Unreal-style default layout with Window → Reset layout, layout saved per user, per-run event log with crash backtraces in `~/Library/Logs/Chaos Engine/`. `Main_Rig.fbx`: 11 meshes, 74,841 triangle corners, 10 materials, 4 of 6 textures found (wristband and normal map missing) |
-| 4c Similarity | Design approved 2026-12-25, plan written (branch `phase4c-similarity`) | Similarity solver (Ceres), score timeline, auto-tune |
+| 4c Similarity | Built (2026-12-25, branch `phase4c-similarity`); not yet seen in the app by the owner | Refine (Ceres 2.2.0, Eigen 3.4.0) with keep-or-reject, on the worker thread with cancel and Bake again; Video match and Rig match strips; Auto-tune of Hold still; `--refine`, scores in `--eval` |
 | 5 Editor and key poses | Not started | Timeline, KLT-assisted correction, key poses, springs, props, events |
 | 6 Director and hardening | Not started | Director agent, bundling, LGPL compliance, perf, licence review |
 
@@ -68,11 +68,27 @@ Pipeline: decode (FFmpeg) → person boxes (YOLOX, HumanArt) → 2D joints (RTMP
 - **Still-subject warning** when the subject's box barely moves while other people are present (a statue or
   crew member was picked).
 
+## Phase 4c: scores, Refine, auto-tune (2026-12-25)
+
+Release build, on copies of the owner's projects with `Main_Rig.fbx`. Repeat bakes are byte-identical.
+
+| Clip | Refine | Video match | 2D error (% of box) | Rig match | Jitter p95 | Solve and score |
+|---|---|---|---|---|---|---|
+| Landing.mp4 (51 frames, hold 4°) | off | 46 | 4.6 | 74 | 2.08° | |
+| | on, kept | 79 | 1.6 | 80 | 2.21° | 2 s |
+| test.mp4 (303 frames, hold 0°) | off | 81 | 1.6 | 88 | 2.13° | |
+| | on, kept | 88 | 1.0 | 91 | 2.15° | 7 s, 416 MB peak |
+
+- Auto-tune moves little: over the whole Hold still range the 2D error changes by about 0.2 points. With Refine on it
+  picked 10° for Landing. The cost does not see that a held bone looks stiff.
+- **Not tested on real video:** clips with cuts, a moving camera, or a shot over 300 frames (synthetic tests only).
+- Ceres and Eigen are built with the app (about 100 s once) and optimised even in the debug build.
+
 ## Evaluation results (latest)
 
 | Clip | Result | Notes |
 |---|---|---|
-| test.mp4 | 303 | 22 | 110292 | 19834 | 21051 | 0.94 | 0.0099 | 0.0128 |
+| test.mp4 | flips 0, jitter p95 2.13°, skate 0 | Good. Analysis 214 s on CPU |
 | BlackWidowTrim.mov (deep, subject 0) | flips 16, jitter p95 13.3°, skate 0 | Was 21 / 21.7°. She is now found from frame 0 |
 | test.mov with drawn boxes (frames 0, 45) | flips 0, jitter p95 0.54° | Without boxes the subject was a display-case suit |
 

@@ -122,5 +122,8 @@ TEST_CASE("panels draw the score strips", "[panels]") {
   while (model.busy) c.tick(0);
   REQUIRE(model.clip_stale);
   draw_frames(panels, model, c, 3);  // Bake again
+  const ImGuiWindow* bar = ImGui::FindWindowByName("##status");
+  REQUIRE(bar);
+  CHECK(bar->DC.CursorMaxPos.y <= bar->Pos.y + bar->Size.y);  // the text is not cut off
   ImGui::DestroyContext(ctx);
 }

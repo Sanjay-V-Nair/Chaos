@@ -499,11 +499,14 @@ void Panels::export_panel(const AppModel& model, AppController& controller) {
 }
 
 void Panels::status_bar(const AppModel& model) {
-  // A viewport side bar takes its height out of the work area, so docked windows end above it.
+  // A viewport side bar takes its height out of the work area, so docked windows end above it. One line high: the
+  // default window padding would push the text out of it.
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {ImGui::GetStyle().WindowPadding.x, ImGui::GetStyle().FramePadding.y});
   if (ImGui::BeginViewportSideBar("##status", ImGui::GetMainViewport(), ImGuiDir_Down, ImGui::GetFrameHeight(),
                                   ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings))
     ImGui::Text("%s  |  %s", gpu_label_.c_str(), model.status.c_str());
   ImGui::End();
+  ImGui::PopStyleVar();
 }
 
 // Left drag orbits, wheel zooms, unless ImGui owns the mouse.

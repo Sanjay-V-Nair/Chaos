@@ -164,6 +164,7 @@ A project folder holds: source references (path + content hash), cached network 
 8. Root motion: hip displacement plus planted-foot pinning.
 9. Contacts: ankle/toe speed and height thresholds with hysteresis and minimum duration; user-editable.
 10. Foot lock: analytic two-bone IK with pole from the tracked knee, blended at contact edges.
+11. Refine (optional, `set_refine`, recorded as `refine=0|1` in the clip meta): moves each shot onto the 2D joints, see §9.3. Hold still is not repeated after it. Then unseen bones rest.
 
 ### 8.4 Key poses from images (`keypose`)
 - Each image → SAM 3D Body → one key pose. Bone lengths come from the FBX rig if given, else from the anthropometric table scaled by subject height (a few stills are too few for a median). The user sets the time between key poses.
@@ -184,34 +185,28 @@ A project folder holds: source references (path + content hash), cached network 
 - Where several mappings fit, the Hungarian algorithm picks the lowest-cost assignment (cost = name distance + chain position + direction in bind pose).
 - The user confirms or fixes the mapping once; it is saved per rig.
 
-### 9.3 Similarity solver
-"Reinforced" here means a deterministic closed loop, not machine learning: simulate, compare, adjust, repeat.
+### 9.3 Similarity solver (built in phase 4c, 2026-12-25)
+A deterministic closed loop, not machine learning: simulate, compare, adjust, repeat. Details, trial and reasons: `2026-12-25-chaos-phase-4c-similarity-design.md`.
 
-1. **Simulate:** forward kinematics (DFS from the root) turns joint angles into joint positions, on either the capture skeleton or the user's FBX rig.
-2. **Project:** joints go through the estimated camera into 2D.
-3. **Compare:** score against the detected 2D joints, weighted by confidence.
-4. **Adjust:** Levenberg-Marquardt (Ceres) changes joint angles to lower the error, subject to joint limits and a temporal smoothness term.
-5. **Repeat** until the improvement is below a threshold or an iteration cap is hit. Fixed caps and fixed ordering keep it deterministic.
+**Refine** (`set_refine`, off by default) runs per camera shot after foot lock:
+1. **Simulate:** forward kinematics of the capture skeleton.
+2. **Project:** a pinhole camera whose focal length and centre are fitted once per clip from the cached 2D and 3D keypoints (the network's own camera is not cached), and one camera offset per frame.
+3. **Compare:** 2D distance to the detected joints, weighted by score, with a Cauchy loss against outliers.
+4. **Adjust:** Levenberg-Marquardt (Ceres, one thread, at most 30 iterations) changes joint angles and the root, with a pull toward the current pose, smoothness of the change, and planted ankles held. Joint limits and foot lock follow.
+5. **Keep or reject** per shot: kept only when the median 2D error falls, jitter p95 rises by at most 10% (or 0.1°), foot skate by at most 0.2 cm, and flips do not rise. A rejected or failed shot keeps its unrefined pose; it is never an error.
 
-Supporting algorithms:
-- **Time alignment:** dynamic time warping is used only where timing is not frame-locked: key-pose sequences scored against a reference clip, and comparing two takes. A video solve is frame-locked and skips it.
-- **Scope of one solve:** Levenberg-Marquardt runs over a sliding window of 30 frames with 10 frames overlap, so memory stays bounded; windows run in order, frames inside a window in parallel.
-- **Camera:** for reprojection scoring, a pinhole camera with focal length from file metadata if present, else from an assumed 60° horizontal field of view, then refined once per clip by the solver.
+A shot over 300 frames is solved in pieces of 300 that overlap by 30 and are blended, which bounds memory (about 400 MB per piece).
 
-Similarity measures (each shown in the UI):
-- Joint angle difference: quaternion geodesic angle.
-- Bone direction match: cosine similarity.
-- Position error after Procrustes alignment (removes scale and offset).
-- 2D reprojection error in pixels.
-- Foot-contact agreement.
+With Refine on, a bake runs on the worker thread. The old clip stays visible but counts as out of date, and cannot be exported, until the bake ends. Cancel keeps the edit and offers Bake again. Rig and material edits never solve again.
 
-Two comparison modes:
-- **Input vs solved capture skeleton:** how well the solve matches the video.
-- **Input vs solved user rig:** how well the motion survives on the user's character. Uses only proportion-independent measures (angles, directions, contacts, end-effector positions normalized by limb length), because absolute positions cannot match when proportions differ.
+**Scores** per frame, 0–100, drawn as two strips under the time slider (red to green, number on hover, click to seek):
+- **Video match** = 100 × (1 − mean 2D joint distance in % of the box side / 8).
+- **Rig match** = the lower of 100 × (1 − limb direction difference in the image / 30°) and 100 × (1 − planted-foot slide / 10 cm at the subject's scale). Independent of proportions.
+- Frames without the subject have no score and are grey.
 
-Auto-tuning: a deterministic search (coordinate descent over a fixed grid) over filter and solver settings, keeping the best-scoring set. No trained model.
+**Auto-tune** tries Hold still at 0, 2, 4, 6, 8, 10, 14 and 20 degrees and the user's value. Lowest cost wins: median 2D error % + 0.5 × jitter p95 (deg) + 0.5 × foot skate (cm) + flips. A tie keeps the user's value. The result is one `set_hold_deg` command.
 
-UI: a per-frame score timeline, coloured good to bad, so weak frames stand out for correction.
+**Time alignment:** dynamic time warping is needed only where timing is not frame-locked (key-pose sequences, comparing two takes), so it moves to phase 5.
 
 ## 10. `.chaos` file format (`codec`)
 
@@ -323,7 +318,7 @@ All module boundaries return `std::expected<T, chaos::Error>`. No exceptions cro
 | 3 Codec | Codec v1, ACL comparison, reader fuzzing | 0.01 cm met on CMU and own clips |
 | 4a Rig | FBX import, bone mapping, retarget, `RIGS` | Own FBX rig plays the solved clip |
 | 4b Rig view | Skinned mesh with materials and textures in the viewport, Materials window, Unreal-style default layout | Own FBX rig shows its textured mesh moving with the clip |
-| 4c Similarity | Similarity solver, score timeline, auto-tune | Scores shown on the rig's clip |
+| 4c Similarity | Refine (Ceres, keep-or-reject), video and rig scores on a timeline, auto-tune of Hold still | Scores shown on the rig's clip |
 | 5 Editor and key poses | Timeline, KLT-assisted correction, key poses, springs, props, events | Five-pose entry sequence built from images |
 | 6 Director and hardening | Director agent, driver bundling, LGPL compliance, perf pass, licence review | Plain-language edit works and rolls back; release build on a clean Mac |
 
@@ -339,6 +334,6 @@ All module boundaries return `std::expected<T, chaos::Error>`. No exceptions cro
 - 52-bone canonical skeleton, Unity Humanoid naming, right-handed Y-up metres.
 - Determinism per machine and build only; all network outputs cached as project input.
 - Scale from rig, else user-entered height (default 1.75 m).
-- Solver over 30-frame sliding windows; DTW only for non-frame-locked comparisons.
+- Solver over whole shots, in pieces of 300 frames (30-frame windows until 2026-12-25); DTW only for non-frame-locked comparisons, moved to phase 5.
 - Codec v0 not supported after phase 3; every later version supported forever.
 - Codec v1: ACL's default error settings; confidence moved to an ancillary `CONF` chunk as u8; frames × bones ≤ 2^24 per clip (made in phase 3).

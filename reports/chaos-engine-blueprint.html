@@ -258,7 +258,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <li>Profile the compute plan once to catch layers falling back to CPU.</li>
 <li>No published M-series speed exists; benchmark on the M4 Pro before choosing size.</li>
 </ul>
-<p><b>In use (2026-12-15):</b> a YOLOX-m person detector trained on HumanArt finds the boxes, then RTMPose-m (Halpe-26, 256x192) finds the joints, both through ONNX Runtime 1.32 with the CoreML execution provider and a CPU fallback. SAM 3D Body runs on CPU only, because the CoreML provider aborts on its backbone.</p>
+<p><b>In use (2026-12-25):</b> a YOLOX-m person detector trained on HumanArt finds the boxes, then RTMPose-m (Halpe-26, 256x192) finds the joints, both through ONNX Runtime 1.32 with the CoreML execution provider and a CPU fallback. SAM 3D Body runs on CPU only, because the CoreML provider aborts on its backbone.</p>
 <h3>Why not MediaPipe</h3>
 <p>Lighter, with metric world landmarks, but its current Tasks API lists no C++ target and the legacy solutions lost support in March 2023.</p>
 </div>
@@ -442,16 +442,17 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 </div>
 <div class="two" style="margin-top:26px">
 <div>
-<h3>The similarity solver loop (phase 4c, not built yet)</h3>
-<p>"Reinforced" here means a closed loop that repeats until the delta stops shrinking: simulate the pose, project it into the camera, compare with what the clip shows, adjust, repeat.</p>
+<h3>The similarity solver loop (Refine, built 2026-12-25)</h3>
+<p>A closed loop that repeats until the gain stops: simulate the pose, project it into the camera, compare with what the clip shows, adjust, repeat.</p>
 <ul class="tight">
 <li><b>Simulate:</b> forward kinematics, a DFS from the hips turning joint angles into joint positions.</li>
-<li><b>Project:</b> pinhole camera, focal length from file metadata or an assumed 60° field of view, refined once per clip.</li>
-<li><b>Compare:</b> the measures below, weighted by joint confidence.</li>
-<li><b>Adjust:</b> Levenberg-Marquardt in Ceres, with joint limits and a smoothness term.</li>
-<li><b>Stop:</b> when improvement falls under a threshold or an iteration cap is hit. Fixed caps and order keep it repeatable.</li>
+<li><b>Project:</b> pinhole camera, fitted once per clip from the cached 2D and 3D keypoints, with one offset per frame.</li>
+<li><b>Compare:</b> 2D distance to the detected joints, weighted by confidence, with a loss that plays down outliers.</li>
+<li><b>Adjust:</b> Levenberg-Marquardt in Ceres. It stays near the current pose, keeps the change smooth and holds planted ankles.</li>
+<li><b>Stop:</b> when the gain is tiny or after 30 iterations. One thread and fixed order make repeat bakes identical.</li>
+<li><b>Keep or reject:</b> a shot is kept only if its 2D error falls and jitter, foot slide and flips stay within limits.</li>
 </ul>
-<p>It works on 30-frame windows overlapping by 10, so memory stays bounded however long the clip.</p>
+<p>It solves whole shots, in overlapping pieces of 300 frames when a shot is longer, so memory stays near 400 MB. Refine is off by default and runs in the background with Cancel. Measured: the typical 2D error fell from 4.6% to 1.6% of the box on Landing.mp4 and from 1.6% to 1.0% on test.mp4, in 2 s and 7 s.</p>
 </div>
 <figure class="dg">
 <svg viewBox="0 0 520 340" role="img" aria-label="Solver loop: joint angles to forward kinematics to projection to comparison to Levenberg-Marquardt adjustment and back, exiting when the delta is small.">
@@ -479,7 +480,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <li><b>Dijkstra / Viterbi:</b> choosing the depth sign of every bone across frames.</li>
 <li><b>Hungarian:</b> lowest-cost bone assignment when several fit.</li>
 <li><b>Dynamic time warping:</b> only where timing is not locked to video frames: key-pose sequences against a reference clip, or two takes against each other.</li>
-<li><b>Coordinate descent:</b> auto-tuning filter and solver settings over a fixed grid, keeping the best score.</li>
+<li><b>Grid search:</b> auto-tuning Hold still over eight fixed values, keeping the best score.</li>
 </ul>
 <h3>Score timeline</h3>
 <div id="score" style="display:grid;grid-template-columns:repeat(60,1fr);gap:2px;margin:8px 0"></div>
@@ -488,17 +489,15 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 </div>
 <h3>Similarity measures</h3>
 <div class="scroll"><table class="stack">
-<thead><tr><th>Measure</th><th>What it checks</th><th>Clip vs capture skeleton</th><th>Clip vs your rig</th></tr></thead>
+<thead><tr><th>Score</th><th>What it checks</th><th>100 means</th><th>0 means</th></tr></thead>
 <tbody>
-<tr><td>Joint angle</td><td>Quaternion geodesic angle per joint</td><td><span class="tag yes">yes</span></td><td><span class="tag yes">yes</span></td></tr>
-<tr><td>Bone direction</td><td>Cosine between bone vectors</td><td><span class="tag yes">yes</span></td><td><span class="tag yes">yes</span></td></tr>
-<tr><td>Aligned position error</td><td>Joint distance after Procrustes removes scale and offset</td><td><span class="tag yes">yes</span></td><td><span class="tag nope">no</span></td></tr>
-<tr><td>Reprojection error</td><td>Pixels between projected and detected joints</td><td><span class="tag yes">yes</span></td><td><span class="tag nope">no</span></td></tr>
-<tr><td>Foot contact</td><td>Planted frames agree</td><td><span class="tag yes">yes</span></td><td><span class="tag yes">yes</span></td></tr>
-<tr><td>Hand and foot reach</td><td>End positions normalized by limb length</td><td><span class="tag nope">no</span></td><td><span class="tag yes">yes</span></td></tr>
+<tr><td>Video match</td><td>2D distance between the clip's joints and the detected joints</td><td>No distance</td><td>8% of the subject's box</td></tr>
+<tr><td>Rig match: limbs</td><td>Direction of your rig's arms and legs in the image against the detected limbs</td><td>Same direction</td><td>30° apart</td></tr>
+<tr><td>Rig match: feet</td><td>How far a planted foot slides on your rig, at the subject's scale</td><td>No slide</td><td>10 cm</td></tr>
 </tbody></table></div>
-<p class="small">On your rig, absolute positions cannot match when proportions differ, so only size-independent measures count there.</p>
-<p class="pick">Awaiting your call: what wins when proportions force a trade-off. Proposed order: foot contacts first, then hands on a held prop, then joint angles.</p>
+<p class="small">Rig match is the lower of its two parts. On your rig, absolute positions cannot match when proportions differ, so only size-independent measures count there. Frames without the subject have no score.</p>
+<p class="small"><b>Auto-tune</b> tries eight Hold still values and keeps the one with the lowest mix of 2D error, jitter, foot slide and flips. On the two sample clips the gain is small.</p>
+<p class="small"><b>Not tested on real video yet:</b> clips with cuts, moving cameras, and shots over 300 frames.</p>
 </div></section>
 
 <section id="codec" class="band"><div class="wrap">
@@ -618,7 +617,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <tr><td>Agent link</td><td>libcurl to the Claude Messages API</td><td>No official C++ SDK; manual tool loop</td></tr>
 <tr><td>Build and test</td><td>CMake presets, vcpkg manifest, GoogleTest or Catch2, libFuzzer</td><td>Golden files for the writer, fuzzing for the reader</td></tr>
 </tbody></table></div>
-<p class="small" style="margin-top:10px"><b>In use (2026-12-15):</b> CMake presets with FetchContent rather than vcpkg; FFmpeg n8.1.3 built from source (LGPL, shared libraries, VideoToolbox decode); ONNX Runtime 1.32; ACL v2.1.0 for the codec benchmark only; ufbx v0.24.0; xxHash 0.8.3; Vulkan through vk-bootstrap, GLFW 3.4 and Dear ImGui 1.92 docking; Catch2 v3 and libFuzzer. Not yet added: OpenCV, Eigen and Ceres (phase 4b), Taskflow, volk, VMA, ImGuizmo, ImPlot, libcurl (phase 6), and bundled drivers (phase 6).</p>
+<p class="small" style="margin-top:10px"><b>In use (2026-12-15):</b> CMake presets with FetchContent rather than vcpkg; FFmpeg n8.1.3 built from source (LGPL, shared libraries, VideoToolbox decode); ONNX Runtime 1.32; ACL v2.1.0 for the codec benchmark only; ufbx v0.24.0; xxHash 0.8.3; Ceres 2.2.0 and Eigen 3.4.0 (built with FetchContent, SuiteSparse off); Vulkan through vk-bootstrap, GLFW 3.4 and Dear ImGui 1.92 docking; Catch2 v3 and libFuzzer. Not yet added: OpenCV, Taskflow, volk, VMA, ImGuizmo, ImPlot, libcurl (phase 6), and bundled drivers (phase 6).</p>
 </div></section>
 
 <section id="robust" class="band"><div class="wrap two">
@@ -724,7 +723,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 </div>
 <div>
 <p>The research report itself suggests A, because the format is fully specified and testable now. B keeps that advantage by fixing the chunk layout and versioning on day one while the codec matures, and adds a working end-to-end tool early. The command system the Director needs exists from phase 0 in every option.</p>
-<p class="small">Option B was approved; each phase has a written plan in <code>docs/superpowers/plans/</code>. Status as of 2026-12-12. Phase 4 was split: 4a (import, mapping, retarget, RIGS), 4b (rig view: mesh, materials, layout) and 4c (similarity).</p>
+<p class="small">Option B was approved; each phase has a written plan in <code>docs/superpowers/plans/</code>. Status as of 2026-12-25. Phase 4 was split: 4a (import, mapping, retarget, RIGS), 4b (rig view: mesh, materials, layout) and 4c (similarity).</p>
 </div>
 </div>
 <div class="scroll" style="margin-top:18px"><table class="stack">
@@ -737,7 +736,7 @@ ul.tight{margin:0 0 12px;padding-left:20px}ul.tight li{margin:3px 0}
 <tr><td>3 Codec</td><td>0.01 cm error, about 3 KB/s expected</td><td>Track classes; segments; range reduction; variable bit rate against virtual-vertex error; ACL comparison; reader fuzzing</td><td>Error target met on CMU and on own clips</td><td>Done; gate met</td></tr>
 <tr><td>4a Rig</td><td>Your character</td><td>ufbx import; bone mapping (names, chains, bind directions, Hungarian); fixes as commands; retarget; RIGS chunk; Rig panel</td><td>Your FBX rig plays the solved clip</td><td>Built; in-app check pending</td></tr>
 <tr><td>4b Rig view</td><td>See your character</td><td>Skinned mesh with materials and textures; Materials window; Unreal-style default layout; per-run event log with crash backtraces</td><td>Your rig's textured mesh moves with the clip</td><td>Built; in-app check pending</td></tr>
-<tr><td>4c Similarity</td><td>Your character, scored</td><td>Similarity solver (Ceres); score timeline; auto-tune</td><td>Scores shown on the rig's clip</td><td>Not started</td></tr>
+<tr><td>4c Similarity</td><td>Your character, scored</td><td>Refine (Ceres) with keep-or-reject; Video match and Rig match strips; Auto-tune</td><td>Scores shown on the rig's clip</td><td>Built; in-app check pending</td></tr>
 <tr><td>5 Editor and key poses</td><td>Fix and author by hand</td><td>Timeline and curve view; KLT-assisted joint correction; image key poses; springs; props and events</td><td>The five-pose entry sequence built from images</td><td>Not started</td></tr>
 <tr><td>6 Director and hardening</td><td>Plain-language edits, shippable tool</td><td>Director over libcurl: expand, plan, approve, parallel execution, rollback, verify; driver bundling; LGPL compliance; performance pass; licence review</td><td>A plain-language edit works and rolls back; release build on a clean Mac</td><td>Not started</td></tr>
 <tr><td>Next</td><td>Unity side</td><td>Unity-Reverse-Chaos plugin: decoder, retarget, runtime IK from contact channels</td><td>Discussed separately</td><td>Not started</td></tr>

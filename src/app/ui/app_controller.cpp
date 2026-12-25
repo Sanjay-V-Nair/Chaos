@@ -225,6 +225,7 @@ void AppController::apply_analysis(Result<DetectionCache> result) {
 void AppController::say_after_bake(std::string text) {
   if (model_.busy) after_bake_ = std::move(text);
   else if (model_.status == "saved") model_.status = std::move(text);
+  else if (!model_.status.starts_with("error")) model_.status = text + "; " + model_.status;  // a lasting warning, such as the bone mapping
 }
 
 void AppController::rebake() {
@@ -303,11 +304,12 @@ void AppController::apply_bake(Result<Bake> result, SessionModel solved) {
   }
   model_.clip = std::move(result->clip);
   baked_ = std::move(solved);
-  if (const RefineReport& r = result->refine; r.shots > 0) {
-    model_.status = note + "refined " + std::to_string(r.kept) + " of " + std::to_string(r.shots) + " shots";
-    if (!r.note.empty()) log(LogLevel::info, "not refined: " + r.note);
-  }
+  const RefineReport& r = result->refine;
+  if (r.shots == 0) return refresh_outputs();
+  if (!r.note.empty()) log(LogLevel::info, "not refined: " + r.note);
+  model_.status = "saved";
   refresh_outputs();
+  say_after_bake(note + "refined " + std::to_string(r.kept) + " of " + std::to_string(r.shots) + " shots");
 }
 
 void AppController::forget_bake() {

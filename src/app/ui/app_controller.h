@@ -79,7 +79,7 @@ class AppController {
   void apply_bake(Result<Bake> result, SessionModel solved);  // solved: the inputs it was baked from
   void forget_bake();                     // the baked clip no longer counts as this session's
   void refresh_outputs();                 // rig clip, scores and subject warning for the current clip
-  void say_after_bake(std::string text);  // instead of "saved", or once the bake that just started ends
+  void say_after_bake(std::string text);  // for "saved", before a warning, or once the bake that just started ends
   void rescore();     // clip and rig_clip against the cached video analysis → model.scores
   void drop_clip();   // no clip, no scores, playback at the start
   void rebake_rig();  // session rig → model.rig, bone_map, rig_clip (cleared without a rig)
